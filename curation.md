@@ -2,6 +2,7 @@
 permalink: /urls/
 layout: page
 title: "Curation"
+description: Sites, articles, and projects worth a look.
 ---
 
 # Sites

@@ -1,11 +1,11 @@
 # Site settings
 title: Alessandro Ferrari's Website
 short_name: "fs"
-description: >- # site description
-  This is my website. It contains a blog, my portfolio, and ways to contact me.
+description: >- # site description, used when a page has no description or excerpt
+  Alessandro Ferrari, Eng at Until Labs. Narrowing the gap between computing and biology.
 lang: en-US # default lang
 timezone: UnitedStates/NewYork # set your timezone
-image: assets/favicons/apple-touch-icon.png
+image: /assets/img/og.png
 repo: https://github.com/Ferryistaken/Ferryistaken.github.io # site repo [optional]
 mode: light
 

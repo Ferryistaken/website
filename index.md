@@ -1,5 +1,7 @@
 ---
 layout: new
+title: Alessandro Ferrari
+description: Eng at Until Labs. Narrowing the gap between computing and biology.
 ---
 
 <div style="color: white; font-family: 'Times New Roman', serif; font-size: 96px; font-weight: bold; text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);">

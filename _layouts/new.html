@@ -14,10 +14,10 @@
     <link href="https://fonts.googleapis.com/css2?family=Jersey+20&display=swap" rel="stylesheet">
 
     <meta charset="UTF-8">
+    {% include head-meta.html %}
     {% if site.google_analytics and jekyll.environment == 'production' %}
     {% include analytics.html %}
     {% endif %}
-    <title>Alessandro Ferrari</title>
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@300..700&display=swap');
     @font-face {
@@ -281,7 +281,7 @@
 
     </div>
     <p>narrowing the gap between computing and biology.</p>
-    <p>Incoming MS in CSE @ Harvard <br>
+    <p>Eng at Until Labs <br>
     BS in CS + Bio @ <span style="color: white;">
         <span class="code" data-string="Georgia Tech"></span></span>. </p>
     <br>
@@ -372,7 +372,7 @@
 
     <br>
     
-    <span id="copyright">{% include page-view-counter.html %} <br> © {{ "now" | date: "%Y" }} {{ site.title }}</span>
+    <span id="copyright">{% include page-view-counter.html %} <br> {% include x-link.html %}<br> © {{ "now" | date: "%Y" }} {{ site.title }}</span>
   </div>
 
       <div class="signature">
