@@ -1,8 +1,14 @@
 {
+  "name": "alessandroferrari-live",
+  "private": true,
+  "description": "Alessandro Ferrari's site. Eleventy builds the pages; Kramdown renders Markdown posts.",
+  "scripts": {
+    "build": "eleventy",
+    "dev": "eleventy --serve"
+  },
   "devDependencies": {
-    "autoprefixer": "latest",
-    "cssnano": "latest",
-    "postcss": "latest",
-    "tailwindcss": "latest"
+    "@11ty/eleventy": "^3.1.8",
+    "gray-matter": "^4.0.3",
+    "liquidjs": "^10.31.0"
   }
 }

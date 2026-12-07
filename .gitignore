@@ -2,8 +2,6 @@ _site/
 .sass-cache/
 .jekyll-cache/
 .jekyll-metadata
-Gemfile.lock
-package-lock.json
 
 .Trash/
 
@@ -159,3 +157,6 @@ dist
 #!! ERROR: npm is undefined. Use list command to see defined gitignore types !!#
 
 # End of https://www.toptal.com/developers/gitignore/api/node,npm,javascript
+
+dist/
+.bundle/

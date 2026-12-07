@@ -2,4 +2,14 @@
 
 # My Website
 
+Eleventy builds the pages. Markdown posts live in `src/posts` and are rendered with Kramdown, so a new post is a new Markdown file with `title`, `date`, and `tags`.
+
+```bash
+bundle install
+npm install
+npm run build
+```
+
+The build writes `dist/`. Netlify runs `bundle install && npm run build` and publishes `dist`.
+
 ![Lighthouse report](https://raw.githubusercontent.com/Ferryistaken/website/master/lighthouse-report.png)

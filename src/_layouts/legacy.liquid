@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en-US">
+
+{% include "header.liquid" %}
+<script src="/assets/js/lazysizes.min.js" async=""></script>
+
+<body data-theme="{{ site.mode }}">
+  {% include "navbar.liquid" %}
+  <div class="wrapper">
+    <main aria-label="Content">
+      {{ content }}
+    </main>
+    {% include "footer.liquid" %}
+  </div>
+</body>
+</html>

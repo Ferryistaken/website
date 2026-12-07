@@ -1,0 +1,10 @@
+[build]
+  command = "bundle install && npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  RUBY_VERSION = "3.2.3"
+
+# Netlify serves /resume from resume.html and uses 404.html for missing paths,
+# matching the previous Jekyll output.

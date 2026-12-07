@@ -1,9 +1,0 @@
----
-layout: none
-permalink: .well-known/brave-rewards-verification.txt
----
-
-This is a Brave Creators publisher verification file.
-
-Domain: alessandroferrari.live
-Token: 5e595387e7d3666a6f878e9c764a26eeffd8a931056b6f77aef3cb2caa82a79f

@@ -1,0 +1,21 @@
+---
+title: Tags
+permalink: /tags/
+layout: page.liquid
+excerpt: Sorted article by tags.
+---
+{% for group in catalog.tagGroups %}
+<h4 class="post-header" id="{{ group.slug }}">
+  {{ group.name }}
+</h4>
+{% for post in group.posts %}
+<article class="posts">
+  <span class="posts-date">{{ post.tagDate }}</span>
+  <header class="posts-header">
+    <h4 class="posts-title">
+      <a href="{{ post.url }}">{{ post.title | escape }}</a>
+    </h4>
+  </header>
+</article>
+{% endfor %}
+{% endfor %}
