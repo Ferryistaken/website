@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Blog</title>
+    {% include head-meta.html %}
     <style>
 @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@300..700&display=swap');
     @font-face {
@@ -89,6 +89,18 @@
             width: 100%;
             text-decoration: none;
         }
+        .site-x {
+            margin-top: 28px;
+            font-size: 14px;
+        }
+        .site-x a,
+        .site-x a:visited {
+            color: #202423;
+            text-decoration: none;
+        }
+        .site-x a:hover {
+            text-decoration: underline;
+        }
     </style>
 </head>
 <body>
@@ -110,6 +122,7 @@
       <a href="/">home</a>
       <a href="/blog">blog</a>
     </div>
+    <p class="site-x">{% include x-link.html %}</p>
 </div>
 </body>
 </html>
