@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+      <meta name="viewport" content="width=device-width">
+
+    <meta name="google-site-verification" content="rLMq8xG929UQUBwD1cWdSx36UKnvMowlLLXXh8mmR-M" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Domine:wght@400..700&display=swap" rel="stylesheet">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Jersey+20&display=swap" rel="stylesheet">
+
+    <meta charset="UTF-8">
+    @@META@@
+    <!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-86MD3VSW50"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-86MD3VSW50');
+</script>
+<script data-goatcounter="https://ferry.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@300..700&display=swap');
+    @font-face {
+        font-family: "Junicode";
+        src: url("../assets/Junicode-RegularCondensed.ttf");
+    }
+
+    @media (max-width: 1899px) {
+        #faketerminal, #vanish {
+            display: none;
+        }
+    }
+
+    @media (min-width: 1900px) {
+        #faketerminal, #vanish {
+            display: block;
+        }
+    }
+
+
+      html {
+        cursor: none;
+      }
+
+      body {
+        margin-top: 120px;
+        margin-left: 80px;
+        margin-right: 80px;
+        background: #fe793d;
+        color: #fef1eb;
+        font-family: 'Fira Code', monospace;
+        padding: 20px;
+        font-size: 16px;
+        line-height: 1.6em;
+      }
+
+      div {
+        margin-bottom: 20px;
+      }
+
+      a:link {
+        color: #fef1eb;
+        background-color: transparent;
+        text-decoration: underline;
+      }
+
+      a:visited {
+        color: #fee4d8;
+        background-color: transparent;
+        text-decoration: underline;
+      }
+
+      ul {
+        list-style-type: none;
+        /* Removes default bullets */
+        margin: 0;
+        padding: 0;
+      }
+
+      ul li {
+        padding-left: 20px;
+        /* Space for the bullet */
+        position: relative;
+        /* Needed for absolute positioning of the pseudo-element */
+      }
+
+      ul li::before {
+        content: '–';
+        /* Necessary for the pseudo-element to work */
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+
+      #invertedcursor {
+        position: absolute;
+        width: 25px;
+        height: 25px;
+        background: #fff;
+        border-radius: 50%;
+        top: var(--y, 0);
+        left: var(--x, 0);
+        transform: translate(-50%, -50%);
+        z-index: 2;
+        mix-blend-mode: difference;
+        transition: transform .2s;
+        pointer-events: none;
+      }
+
+      #name {
+        font-family: Junicode, monospace;
+        font-size: 120px; /* Adjust size as needed for your design */
+        font-weight: 100; /* Bold for a strong presence */
+        letter-spacing: -0.02em; /* Slightly tighten the spacing for elegance */
+        line-height: 1.3;
+        text-align: center; /* Center-align for a balanced appearance */
+        width: fit-content; /* Ensure the width adjusts to the content */
+      }
+
+      @media (max-width: 768px) {
+        #invertedcursor {
+          display: none;
+        }
+
+        html {
+          cursor: auto;
+          overflow-x: hidden; /* Prevent horizontal scrolling */
+          margin-right: 0;
+          padding: 0;
+        }
+
+        body {
+          margin-top: 120px;
+          margin-left: 3px;
+          margin-right: 0px;
+          padding: 0;
+          background: #fe793d;
+          color: #fef1eb;
+          font-family: 'Fira Code', monospace;
+          padding: 20px;
+          font-size: 18px;
+          line-height: 1.6em;
+        }
+        #name {
+            padding-top: 85%;
+            font-size: 120px;
+            width: fit-content;
+        }
+
+
+          .imageContainer {
+            position: static; /* Normal flow on mobile */
+            flex: 0 0 auto; /* Do not grow, do not shrink, based on content size */
+          }
+      }
+
+      @media (min-width: 768px) {
+          .imageContainer {
+                position: absolute; /* Position absolutely on desktop */
+                right: 0; /* Align to the right side within the #namepic container */
+                top: 0; /* Align to the top of the #namepic container */
+          }
+      }
+
+      .container {
+        display: flex;
+        margin: 0 20px;
+        padding-top: 100px;
+        height: 100%;
+        /* Set a fixed height or as per your design requirement */
+        max-width: 1000px;
+        flex-wrap: wrap;
+      }
+
+      .links {
+        flex: 1 1 300px;
+      }
+
+      .signature {
+        position: relative;
+        flex: 1;
+        /* Takes up half of the container */
+        height: 200px;
+        /* Full height of the container */
+        float: none;
+        min-width: 400px;
+        /* No floating since we are using flexbox */
+      }
+
+      .signature svg {
+        position: absolute;
+        top: 0;
+        width: 250px;
+        height: 100%;
+      }
+
+      #button-signature {
+        width: 20px;
+        /* Width of the square */
+        height: 20px;
+        /* Height of the square */
+        background-color: #fff;
+        /* Background color (black) */
+        border: none;
+        /* No border */
+        cursor: crosshair;
+        /* Cursor changes to pointer to indicate it's clickable */
+        display: flex;
+        /* To center text inside the button */
+        justify-content: center;
+        /* Center content horizontally */
+        align-items: center;
+        /* Center content vertically */
+        font-size: 16px;
+        /* Font size of the text inside the button */
+        border-radius: 0;
+        /* Square edges */
+        mix-blend-mode: difference;
+      }
+
+      #copyright {
+        style: italic;
+        font-size: 12px;
+      }
+
+
+      #namepic {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    position: relative; /* Ensures relative positioning for absolute children */
+    max-width: 900px;
+}
+
+#imageDropdown {
+    position: relative; /* Sets a positioning context for the dropdown */
+}
+
+#imageDropdown button {
+    background: none;
+    border: none;
+    color: white;
+    font-size: 16px;
+    cursor: crosshair;
+}
+
+#imageContainer {
+    display: none;
+    position: absolute; /* Keeps the dropdown from affecting other layout elements */
+    width: 100%; /* Ensures the dropdown is the same width as the button */
+    top: 100%; /* Positions it right below the button */
+    left: 0; /* Aligns with the left edge of the button */
+    z-index: 1; /* Ensures it appears above other content */
+}
+
+    #imageContainer img {
+        width: 200px;
+        -webkit-filter: grayscale(100%); /* Safari 6.0 - 9.0 */
+        filter: grayscale(100%);
+    }
+
+@media (max-width: 1000px) {
+    #namepic {
+        flex-direction: column;
+        align-items: flex-start; /* Aligns items to the start instead of center */
+    }
+
+    #imageContainer {
+        position: static; /* Allows natural document flow in mobile view */
+        width: auto; /* Adjusts width to default block level */
+    }
+}
+    </style>
+  </head>
+  <body>
+    <div id="invertedcursor"></div> <script>
+    function applyColorScheme() {
+        // Define known color combinations
+        const colorSchemes = [
+            { bg: 'rgb(0, 100, 230)', fg: 'rgb(194, 246, 255)' },
+            { bg: '#e66f00', fg: '#fffbf2' },
+            { bg: '#14773d', fg: '#ebeaa1' },
+            { bg: '#fff', fg: '#202423' }
+        ];
+
+        // Function to make a color slightly darker
+        function darkenColor(rgb) {
+            let [r, g, b] = rgb.match(/\d+/g).map(Number);
+            r = Math.max(0, r - 30);
+            g = Math.max(0, g - 30);
+            b = Math.max(0, b - 30);
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+
+        // Select a random color scheme
+        const chosenScheme = colorSchemes[Math.floor(Math.random() * colorSchemes.length)];
+
+        // Apply the background and foreground colors
+        document.body.style.backgroundColor = chosenScheme.bg;
+        document.body.style.color = chosenScheme.fg;
+
+        // Check if the chosen scheme is white background and black foreground
+        if (chosenScheme.bg === '#fff') {
+            // Set link color to #e9251e for this specific case
+            document.querySelectorAll('a').forEach(link => {
+                link.style.color = '#e9251e';
+            });
+            document.querySelectorAll('.code').forEach(codeElement => {
+                codeElement.style.color = '#000'; // or 'black'
+            });
+            document.querySelectorAll('svg path').forEach(path => {
+                path.style.fill = '#ff0000'; // or 'red'
+            });
+            document.querySelectorAll('.i').forEach(element => {
+          // Apply the main styles to the element
+          element.style.color = 'red';
+          element.style.position = 'relative';
+          
+          // Create a pseudo-element effect for ':before'
+          // This is a workaround as JavaScript doesn't directly support pseudo-elements
+          // Create a span to mimic the pseudo-element
+          const beforeElement = document.createElement('span');
+          beforeElement.textContent = 'ı';
+          beforeElement.style.position = 'absolute';
+          beforeElement.style.color = 'black';
+          
+          // Insert the span before the element's existing content
+          element.insertBefore(beforeElement, element.firstChild);
+        });
+        } else {
+            // For other color schemes, derive and apply link color from foreground
+            const linkColor = darkenColor(chosenScheme.fg);
+            document.querySelectorAll('a').forEach(link => {
+                link.style.color = linkColor;
+            });
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', function() {
+        applyColorScheme();
+    });
+</script> 
+    <div id="namepic">
+    <div id="name">
+        Alessandro Ferrar<span class="i">i</span>
+    </div>
+
+    </div>
+    <p>narrowing the gap between computing and biology.</p>
+    <p>Eng @ Until Labs <br>
+    BS in CS + Bio @ <span style="color: white;">
+        <span class="code" data-string="Georgia Tech"></span></span>. </p>
+    <br>
+    <p>
+  <span style="display:inline-block;width:1.6em;text-align:center;">✉️</span>
+  <a href="mailto:alessandroferrari@gatech.edu">alessandroferrari@gatech.edu</a><br>
+
+  <span style="display:inline-block;width:1.6em;text-align:center;">👨‍💻</span>
+  <a href="https://github.com/Ferryistaken">github.com/Ferryistaken</a><br>
+
+  <span style="display:inline-block;width:1.6em;text-align:center;">𝕏</span>
+  <a href="https://x.com/BioAlessandro">@BioAlessandro</a><br>
+
+  <span style="display:inline-block;width:1.6em;text-align:center;">👥</span>
+  <a href="https://linkedin.com/in/alessandroferrari04">/in/alessandroferrari04</a><br>
+
+  <span style="display:inline-block;width:1.6em;text-align:center;">📝</span>
+  <a href="https://alessandroferrari.live/assets/af-resume.pdf">resume</a>
+</p>
+
+    <br>
+    <div style="color: white;">
+      <b>Work.</b>
+    </div>
+    <ul style="list-style: none; display: flex; justify-content: space-between; flex-direction: column;">
+      <li>
+        <a href="https://www.untillabs.com/">Until Labs</a>
+         — <i>putting a pause button on biology.</i>
+      </li>
+      <li>
+        <a href="https://bighatbio.com/">BigHat Biosciences</a>
+        <span>(<span class="animated-number" data-target="8">0</span>VC Fellow) </span> — <i>powering the next generation of autonomous labs.</i>
+      </li>
+      <li>
+        <a href="https://www.maverickbiometals.com/">Maverick Biometals</a>
+        <span>(YC S<span class="animated-number" data-target="22">0</span>) </span> — <i>making enzymes to mine metals.</i>
+      </li>
+      <li>
+        <a href="https://www.biocentis.com/">Biocentis</a> — <i>manufacturing pests instead of pesticides.</i>
+      </li>
+      <li>
+        <a href="https://www.egicon.com/en">Egicon</a> — <i>production ready embedded systems.</i>
+      </li>
+      <li>
+        <a href="https://rockylinux.org/">Rocky Linux</a> — <i>a platform for the open source community.</i>
+      </li>
+    </ul>
+    <br>
+    <div style="color: white;">
+      <b>Publications.</b>
+    </div>
+    <ul style="list-style: none; display: flex; flex-direction: column; align-items: flex-start; max-width: 90vh; width: 100%;">
+      <li style="width: 100%; overflow-wrap: anywhere;">
+        <a href="https://doi.org/10.1101/2025.07.25.666784" target="_blank">
+          snATAC-Express infers Gene Expression from Prioritized Chromatin Accessibility Peaks using Machine Learning
+        </a> Gibson Lab, 2025.
+      </li>
+    </ul>
+    <br>
+    <div style="color: white;">
+      <b>Projects.</b>
+    </div>
+    <ul style="list-style: none; display: flex; flex-direction: column; align-items: flex-start; max-width: 90vh; width: 100%;">
+      <li style="width: 100%; overflow-wrap: anywhere;">
+        <a href="https://tg2hdl.alessandroferrari.live/" target="_blank">tg2hdl</a> — A compiler from tinygrad kernels to synthesizable FPGA hardware.
+      </li>
+      <li style="width: 100%; overflow-wrap: anywhere;">
+        <a href="https://chip8rs.alessandroferrari.live/" target="_blank">CHIP8rs</a> — CHIP8 implementation in Rust, compiled to WASM.
+      </li>
+      <li style="width: 100%; overflow-wrap: anywhere;">
+          <a href="https://alessandroferrari.live/rust-networking-inside-xv6/" target="_blank">Rust networking for xv6</a> — Rust networking stack for the xv6 kernel.
+      </li>
+      <li style="width: 100%; overflow-wrap: anywhere;">
+          <a href="https://alessandroferrari.live/rust-inside-xv6/" target="_blank">Rust inside xv6</a> — Rust modules for the xv6 kernel, using Rust <=> C FFI.
+      </li>
+      <li style="width: 100%; overflow-wrap: anywhere;">
+          <a href="https://books.alessandroferrari.live/" target="_blank">Books</a> — Kindle highlights -> Semantic Search pipeline, fully serverless.
+      </li>
+    </ul>
+    <div class="container">
+  <div class="links">
+    <ul>
+      <li><a href="/blog">blog</a></li>
+      <li><a href="https://books.alessandroferrari.live">books</a></li>
+      <!-- <li><a href="https://contact.alessandroferrari.live">contact</a></li> --->
+      <!-- <li> <a href="/inbox">inbox</a> </li> -->
+    </ul>
+
+    <br>
+    
+    <span id="copyright"><span id="page-view-counter">users in the past 24h: ...</span>
+<script>
+  var t = setInterval(function () {
+    if (window.goatcounter && window.goatcounter.get_data) {
+      clearInterval(t);
+      var path = window.goatcounter.get_data().p;
+      var dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      var start = dayAgo.toISOString().slice(0, 10);
+      var url =
+        'https://ferry.goatcounter.com/counter/' +
+        encodeURIComponent(path) +
+        '.json?start=' +
+        start;
+      fetch(url)
+        .then(function (resp) {
+          if (!resp.ok) throw new Error(resp.status);
+          return resp.json();
+        })
+        .then(function (data) {
+          var el = document.getElementById('page-view-counter');
+          if (el) {
+            el.textContent = 'users in the past 24h: ' + data.count;
+          }
+        })
+        .catch(function () {
+          var el = document.getElementById('page-view-counter');
+          if (el) {
+            el.textContent = 'users in the past 24h: 0';
+          }
+        });
+    }
+  }, 100);
+</script> <br> <a href="https://x.com/BioAlessandro">@BioAlessandro on X</a><br> © @@YEAR@@ @@SITETITLE@@</span>
+  </div>
+
+      <div class="signature">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 281 243">
+          <path id="path1" fill="none" stroke="white" stroke-width="2" d="M 105.59,242.07
+           C 104.29,240.78 104.23,238.21 105.47,237.18
+             105.98,236.76 108.31,236.11 110.64,235.74
+             130.34,232.62 189.18,216.81 189.18,214.63
+             189.18,214.08 167.36,215.09 156.12,216.17
+             147.07,217.03 128.65,219.29 115.20,221.19
+             97.44,223.69 60.81,231.33 52.32,234.31
+             52.32,234.31 49.10,235.44 49.10,235.44
+             49.10,235.44 48.16,234.16 48.16,234.16
+             46.19,231.46 47.21,230.77 57.94,227.54
+             89.73,217.97 141.13,210.08 184.51,208.12
+             195.68,207.61 199.46,208.25 200.65,210.85
+             202.56,215.06 198.21,217.76 179.69,223.82
+             173.56,225.83 168.53,227.64 168.53,227.84
+             168.52,228.04 174.59,228.08 182.01,227.93
+             200.07,227.55 214.14,229.49 216.09,232.62
+             216.65,233.50 216.56,234.03 215.70,234.88
+             215.70,234.88 214.59,235.99 214.59,235.99
+             214.59,235.99 210.38,234.79 210.38,234.79
+             197.97,231.25 154.33,234.18 121.20,240.78
+             107.86,243.43 107.01,243.50 105.59,242.07
+             105.59,242.07 105.59,242.07 105.59,242.07 Z
+           M 0.95,206.77
+           C -0.37,205.46 -0.37,205.56 1.29,200.44
+             5.09,188.68 34.54,127.69 46.32,107.18
+             47.91,104.40 49.22,101.97 49.22,101.80
+             49.22,101.62 50.57,99.11 52.22,96.22
+             53.87,93.33 55.22,90.76 55.22,90.52
+             55.22,89.67 46.62,84.50 41.96,82.54
+             39.37,81.45 35.52,80.24 33.40,79.85
+             28.92,79.03 27.89,78.35 27.89,76.21
+             27.89,73.72 30.20,72.82 36.96,72.69
+             41.91,72.60 66.99,69.13 67.56,68.47
+             67.65,68.36 68.70,66.48 69.91,64.28
+             71.11,62.09 73.35,58.19 74.88,55.63
+             76.41,53.06 78.97,48.71 80.56,45.97
+             93.95,22.82 107.68,2.74 111.52,0.68
+             113.80,-0.54 116.24,0.60 116.72,3.12
+             116.92,4.16 116.50,8.90 115.79,13.66
+             113.63,28.08 111.84,44.48 111.41,53.63
+             111.41,53.63 111.01,62.29 111.01,62.29
+             111.01,62.29 121.94,62.04 121.94,62.04
+             132.76,61.80 147.78,62.88 150.02,64.05
+             151.45,64.80 151.54,66.83 150.20,67.94
+             149.41,68.60 148.06,68.60 143.70,67.96
+             137.47,67.05 121.68,66.85 115.27,67.60
+             115.27,67.60 111.01,68.10 111.01,68.10
+             111.01,68.10 111.40,81.51 111.40,81.51
+             111.80,95.05 113.73,117.35 115.48,128.72
+             116.01,132.11 117.36,140.88 118.48,148.21
+             119.95,157.75 121.09,162.95 122.50,166.52
+             125.90,175.12 127.67,183.85 126.58,186.70
+             126.06,188.09 125.45,188.50 123.96,188.50
+             122.90,188.50 121.70,188.10 121.29,187.61
+             119.98,186.04 118.50,181.04 116.82,172.52
+             115.04,163.52 113.40,159.54 107.32,149.54
+             99.14,136.09 93.27,128.36 80.31,113.98
+             72.20,104.97 60.88,94.37 59.76,94.74
+             59.38,94.87 58.10,96.76 56.92,98.95
+             55.75,101.13 52.59,106.96 49.91,111.91
+             35.52,138.42 7.05,197.60 5.52,204.16
+             4.66,207.82 2.97,208.79 0.95,206.77
+             0.95,206.77 0.95,206.77 0.95,206.77 Z
+           M 111.87,144.27
+           C 111.87,144.12 111.12,138.55 110.20,131.89
+             107.07,109.10 106.50,102.90 106.15,87.26
+             105.95,78.65 105.66,70.99 105.51,70.23
+             105.51,70.23 105.24,68.84 105.24,68.84
+             105.24,68.84 95.72,70.36 95.72,70.36
+             90.49,71.20 82.63,72.56 78.26,73.39
+             78.26,73.39 70.32,74.90 70.32,74.90
+             70.32,74.90 69.27,76.81 69.27,76.81
+             68.69,77.86 66.89,80.98 65.28,83.73
+             65.28,83.73 62.34,88.74 62.34,88.74
+             62.34,88.74 67.28,93.11 67.28,93.11
+             80.79,105.05 98.31,125.01 106.68,137.99
+             110.25,143.53 111.87,145.49 111.87,144.27 Z
+           M 60.41,81.17
+           C 61.62,78.94 62.51,77.01 62.39,76.89
+             62.27,76.77 59.42,77.05 56.05,77.51
+             50.23,78.31 47.93,79.11 49.67,79.73
+             50.11,79.89 52.06,81.18 54.01,82.61
+             55.96,84.04 57.70,85.21 57.89,85.22
+             58.07,85.23 59.21,83.41 60.41,81.17 Z
+           M 85.21,65.34
+           C 89.06,64.64 94.91,63.86 98.21,63.60
+             101.51,63.34 104.58,62.83 105.04,62.46
+             105.58,62.02 105.87,59.90 105.88,56.38
+             105.90,45.97 106.99,36.39 110.91,12.16
+             111.17,10.61 111.11,9.34 110.79,9.34
+             110.21,9.36 99.04,25.77 94.24,33.65
+             88.97,42.29 75.21,65.95 75.21,66.37
+             75.21,66.89 78.45,66.55 85.21,65.34
+             85.21,65.34 85.21,65.34 85.21,65.34 Z
+           M 181.34,185.07
+           C 180.21,183.94 180.28,174.09 181.50,161.20
+             183.17,143.49 187.18,82.41 187.18,74.63
+             187.18,74.25 185.96,73.94 184.47,73.94
+             181.13,73.94 179.18,72.97 179.18,71.29
+             179.18,69.52 180.35,68.95 183.97,68.94
+             185.68,68.93 187.26,68.75 187.48,68.53
+             187.91,68.11 193.40,14.64 193.05,14.34
+             192.94,14.24 187.45,14.72 180.85,15.41
+             167.34,16.83 165.85,16.72 165.85,14.36
+             165.85,13.47 166.17,12.55 166.55,12.31
+             166.94,12.07 173.26,11.19 180.59,10.34
+             187.93,9.50 194.06,8.68 194.21,8.53
+             194.36,8.37 194.72,6.65 195.00,4.70
+             195.57,0.72 197.03,-0.84 199.01,0.43
+             199.93,1.03 200.13,1.92 199.95,4.70
+             199.95,4.70 199.73,8.21 199.73,8.21
+             199.73,8.21 205.95,7.78 205.95,7.78
+             209.37,7.55 217.72,7.05 224.50,6.66
+             234.87,6.08 251.62,4.84 275.58,2.88
+             275.58,2.88 280.34,2.49 280.34,2.49
+             280.34,2.49 280.81,3.99 280.81,3.99
+             281.64,6.58 279.89,7.46 272.71,8.07
+             266.33,8.62 234.55,11.12 211.33,12.90
+             205.01,13.39 199.69,13.92 199.52,14.09
+             198.64,14.97 193.15,66.86 193.87,67.49
+             194.04,67.64 198.06,67.25 202.80,66.64
+             202.80,66.64 211.42,65.53 211.42,65.53
+             211.42,65.53 212.64,66.75 212.64,66.75
+             213.60,67.71 213.72,68.26 213.17,69.29
+             212.34,70.83 211.83,70.95 201.84,71.93
+             197.63,72.34 193.97,72.89 193.71,73.15
+             193.09,73.76 190.21,107.51 188.52,133.89
+             187.78,145.43 186.73,159.36 186.18,164.86
+             185.63,170.35 185.10,177.25 185.01,180.18
+             185.01,180.18 184.85,185.51 184.85,185.51
+             184.85,185.51 183.51,185.70 183.51,185.70
+             182.77,185.80 181.79,185.52 181.34,185.07 Z" />
+        </svg>
+        <button id="button-signature"></button>
+      </div>
+</div>
+    </div>
+
+
+    <!-- <div id="faketerminal" style="position: absolute; top: 33%; right: 10%; font-family: 'Monaco', 'Courier New', monospace; font-size: 16px; color: #fef1eb; white-space: pre-wrap; overflow-wrap: break-word;"></div> ---!>
+
+        <div id="faketerminal" style="position: absolute; top: 30%; right: 6%; font-family: 'Fira Code', monospace; font-size: 7px; color: #fef1eb; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1;">
+▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░                                      ░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██
+▓▓▓▓▒▒▒▒▓▓▒▒▒▒▓▓▓▓▒▒░░░░░░░░░░░░                                      ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██
+▓▓▒▒▒▒▓▓▒▒▒▒▓▓▓▓▓▓▓▓▒▒░░░░░░                                        ░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
+▒▒▒▒▓▓▓▓▓▓▒▒▓▓▓▓▓▓▓▓▒▒                                                ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
+▓▓▒▒▓▓░░▒▒▓▓▓▓▓▓▓▓▒▒▒▒                    ░░░░                        ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓
+██▓▓▓▓▒▒▒▒▓▓▓▓▒▒▒▒▒▒░░                ░░░░░░░░░░                        ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓
+▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒▒▒▒▒▒                  ▒▒░░░░▒▒░░                        ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓
+▒▒▓▓▓▓▒▒░░▒▒▓▓▓▓▒▒░░                ░░░░░░▒▒▒▒░░                          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓
+▒▒▓▓▓▓▓▓▓▓▒▒▒▒▓▓▒▒                  ▒▒░░▒▒▓▓▒▒░░                            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓
+▒▒▓▓▓▓▓▓▓▓▓▓▒▒▒▒▓▓▒▒              ░░▒▒░░▒▒▒▒▒▒░░                            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓
+░░▓▓▓▓░░▒▒▒▒▓▓▓▓▓▓▓▓░░░░          ░░▒▒░░▓▓▒▒▒▒                              ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓
+░░▓▓▓▓░░▓▓▒▒▒▒▒▒▒▒▒▒▓▓▒▒▓▓▓▓▓▓▒▒▒▒▒▒░░▒▒▓▓▒▒                                      ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓
+▓▓▒▒▓▓▓▓██▓▓▓▓▓▓▒▒▓▓▓▓▒▒▒▒▒▒▒▒▒▒░░▒▒░░▓▓▒▒▓▓                                        ░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓
+▓▓▓▓▓▓▓▓░░  ▒▒░░  ▒▒▒▒▓▓▓▓░░▒▒░░░░▒▒░░▓▓▒▒▒▒░░                                        ░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓
+░░▒▒▓▓▓▓░░  ▒▒▒▒▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒░░▒▒░░▓▓▒▒▒▒░░                                    ░░  ░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▒▒▓▓▓▓▓▓▓▓
+░░░░░░▓▓▓▓▓▓▓▓██▓▓▒▒▒▒  ▒▒▓▓▓▓▒▒░░▒▒░░░░▒▒▒▒▒▒░░                                  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒░░▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓
+░░░░  ▒▒▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▓▓░░░░▓▓░░▒▒░░░░░░░░▒▒▒▒▒▒                                ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    ░░░░░░░░░░▒▒▓▓▓▓▓▓▓▓
+░░░░  ░░▓▓▓▓        ▒▒▓▓    ░░▓▓░░▒▒▒▒▓▓▓▓▒▒░░▒▒▒▒░░                              ░░░░░░░░░░░░░░░░░░░░░░░░░░  ░░░░░░░░░░░░░░░░░░▒▒▓▓▓▓▓▓
+░░░░    ░░▓▓▓▓  ░░▓▓▒▒      ▓▓▒▒░░▒▒▒▒▒▒░░▒▒▓▓░░░░▒▒                              ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒░░▒▒░░░░░░░░░░░░░░▒▒▓▓▓▓
+░░░░      ░░▓▓▓▓▓▓▒▒      ▒▒▓▓  ░░▒▒▒▒  ▓▓▓▓▒▒▒▒▓▓▒▒▒▒░░                        ░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▓▓░░▒▒▓▓▒▒░░░░░░░░░░░░░░▓▓▓▓
+░░░░        ▒▒▓▓▒▒      ░░▓▓░░    ▒▒▒▒░░▒▒▓▓░░▒▒▓▓▓▓▓▓▒▒                        ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▓▓░░░░▓▓░░▒▒░░▓▓░░░░░░░░░░▒▒▓▓
+░░░░░░        ▒▒▓▓▒▒    ▓▓▒▒      ▒▒▓▓░░░░▒▒░░░░▒▒░░▓▓▒▒░░  ░░░░          ░░        ░░░░░░░░░░░░░░▒▒▒▒░░▓▓░░░░▒▒▒▒▒▒▒▒░░▓▓▒▒░░░░▒▒▒▒░░▒▒
+░░░░░░          ▒▒▓▓▒▒▒▒▓▓      ▒▒▒▒▒▒░░▒▒▒▒▒▒▒▒░░░░░░░░▓▓░░░░▒▒░░░░░░          ░░  ░░░░░░░░▒▒▒▒▒▒░░░░▓▓░░░░░░▓▓░░▒▒░░▒▒▒▒▒▒▒▒░░▒▒▒▒▒▒▒▒
+░░░░░░            ░░▓▓▒▒▒▒      ▓▓░░▓▓▒▒░░▒▒░░▒▒▒▒▒▒▓▓▓▓▓▓▓▓▒▒▓▓░░▒▒▓▓▒▒░░░░░░░░  ░░▒▒▒▒▒▒▒▒▓▓▒▒░░░░▓▓░░░░░░▒▒▒▒▒▒▒▒░░▓▓░░▒▒▒▒░░░░▒▒▒▒▒▒
+░░░░░░              ░░▒▒▓▓▒▒░░  ▓▓░░▒▒▒▒░░▓▓      ▓▓░░  ▒▒▒▒░░░░░░▒▒▓▓▒▒▒▒▒▒▓▓▒▒▒▒▒▒░░░░▓▓▒▒░░░░░░▓▓▒▒░░░░░░▓▓░░▒▒▒▒▒▒▓▓░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+░░░░░░                  ░░▓▓▓▓▓▓▓▓  ▒▒▒▒░░▓▓      ▒▒▒▒    ░░░░▒▒▒▒░░░░▒▒▒▒▓▓▓▓▒▒░░▒▒▓▓▒▒▒▒░░░░░░▓▓▒▒░░░░░░▓▓▒▒░░▒▒░░▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+░░░░░░                      ░░▓▓▓▓▓▓▒▒▒▒░░▒▒      ░░▒▒░░▒▒▒▒▓▓▓▓▓▓▒▒░░▒▒▒▒▒▒▒▒▒▒░░▓▓▓▓▓▓░░░░▒▒▓▓░░░░░░░░▒▒▓▓░░░░▒▒░░▓▓▒▒▒▒▒▒▒▒▓▓▒▒▒▒▒▒▒▒
+░░░░░░░░                        ░░▒▒░░▒▒▒▒░░▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓▒▒▓▓▓▓▒▒▒▒░░░░░░▓▓▒▒░░░░▒▒▓▓▓▓▒▒░░░░░░▓▓▒▒░░▒▒▒▒▒▒▓▓░░▒▒▒▒▒▒▓▓▒▒▒▒▒▒▒▒
+░░░░░░░░░░                            ▒▒▓▓░░▓▓▓▓▒▒▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒░░░░▒▒▒▒▒▒    ░░░░░░░░░░▓▓▓▓▓▓░░░░░░▓▓▒▒░░░░▒▒░░▓▓▓▓▒▒▒▒▒▒▒▒▓▓▒▒▓▓▒▒▒▒
+░░░░░░░░░░                            ▒▒▒▒▓▓░░▓▓▒▒░░                ▒▒▒▒▓▓▒▒░░░░░░░░░░░░░░▓▓▓▓░░░░░░▒▒▓▓▒▒░░░░▒▒░░▓▓▒▒▒▒▒▒▒▒▒▒▓▓▒▒▓▓▒▒▒▒
+░░░░░░░░░░                            ░░▒▒▒▒▒▒                    ▒▒▓▓▓▓▓▓▒▒░░░░░░░░░░░░░░░░░░░░░░▒▒▓▓▓▓▒▒░░▒▒░░▒▒▓▓░░▒▒▒▒▒▒▒▒▓▓▒▒▓▓▓▓▒▒
+▒▒▒▒░░░░░░                              ▒▒▒▒▓▓░░              ░░▒▒▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░░░░░░░▒▒▓▓▓▓▒▒░░░░░░▓▓▒▒░░▒▒▒▒▒▒▒▒▓▓▒▒▓▓▓▓▒▒
+▒▒▒▒░░░░░░                              ░░▒▒▒▒░░            ▒▒▓▓▓▓▓▓░░  ░░░░░░░░▒▒▓▓▒▒░░░░░░░░░░░░░░▒▒░░░░░░░░▒▒▓▓▓▓░░▒▒▒▒▒▒▒▒▓▓▒▒▓▓▓▓▒▒
+▒▒▒▒░░░░░░░░░░░░                          ▒▒▒▒▒▒░░      ░░▒▒▓▓▓▓▓▓░░    ░░░░░░▒▒▒▒▓▓▓▓░░░░░░░░░░░░░░░░░░░░▒▒░░▒▒▓▓▓▓▒▒▒▒▒▒▒▒▒▒▓▓▒▒▓▓▓▓▓▓
+▒▒▒▒▒▒░░░░░░░░░░░░░░                      ░░▒▒▒▒▒▒    ▒▒▓▓▓▓▓▓▒▒        ░░░░░░▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░▒▒▒▒░░▓▓▓▓▓▓▒▒▒▒▓▓▒▒▓▓▓▓▓▓▓▓▓▓▓▓
+▒▒▒▒▒▒░░░░░░░░░░░░░░                        ▒▒▒▒▓▓▒▒▓▓▓▓▓▓▓▓░░        ░░░░░░▒▒▓▓▓▓▓▓▒▒░░░░░░░░░░░░░░░░▒▒▒▒▒▒░░▓▓▓▓▒▒▒▒▓▓▒▒▒▒▓▓▓▓▒▒▓▓▓▓▓▓
+▒▒▒▒▒▒▒▒░░░░░░░░░░░░                          ▒▒▒▒▓▓▒▒▓▓▒▒        ░░░░░░░░▒▒▓▓▓▓░░░░░░░░░░░░▓▓▓▓░░░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓░░▒▒██▓▓▒▒▓▓▓▓▓▓
+▓▓▒▒▒▒▒▒▒▒░░░░░░░░░░░░                        ░░▓▓▓▓▒▒░░    ░░░░░░░░░░░░▒▒▓▓▓▓░░░░░░░░░░░░▒▒▓▓▓▓▒▒░░░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▒▒▓▓██▓▓▒▒▓▓██▓▓
+▓▓▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░          ░░░░            ▒▒▒▒▓▓▒▒░░░░░░░░░░░░░░▒▒▓▓▓▓░░░░░░░░░░░░░░▓▓▓▓▓▓▓▓░░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▒▒▓▓████▓▓██████
+▓▓▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░        ░░░░            ░░▒▒▓▓▓▓▒▒░░░░░░░░░░▒▒▒▒▓▓▒▒░░░░░░░░░░░░░░▓▓▓▓▓▓▒▒░░▒▒▒▒▒▒░░░░▒▒▒▒▓▓▓▓▓▓▒▒▓▓██▓▓▓▓██████
+▓▓▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░    ░░░░░░░░          ░░▒▒▒▒▒▒▒▒░░░░░░░░░░▒▒▓▓▓▓░░░░░░░░░░░░░░░░▓▓▓▓▓▓░░▒▒▒▒▒▒░░▒▒▒▒▒▒▒▒▓▓▓▓▓▓▒▒▒▒▓▓▓▓▓▓██████
+▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▓▓▒▒░░░░░░▒▒▓▓▓▓▒▒░░░░░░░░░░░░░░▒▒▓▓▓▓░░░░▒▒▒▒░░▒▒▓▓▓▓▒▒▒▒▓▓▓▓▓▓▓▓▒▒▒▒▒▒▓▓██████
+▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▓▓▒▒▓▓░░░░▒▒▓▓▓▓▓▓░░░░░░░░░░░░░░░░▓▓▓▓▒▒░░░░▒▒▒▒░░▓▓▓▓▓▓▒▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▓▓
+▓▓▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▓▓▓▓▓▓▒▒▓▓▓▓▓▓░░░░░░░░░░░░░░░░▓▓▓▓▓▓░░░░░░▒▒▒▒▒▒▓▓▓▓▓▓▓▓▒▒▓▓▓▓▓▓▓▓████████████▓▓
+▓▓▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░▒▒▓▓▓▓░░░░▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▒▒▓▓▓▓▓▓▓▓▒▒▒▒▓▓████████▓▓
+▓▓▓▓▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▓▓▓▓▓▓▒▒░░░░░░░░░░░░░░░░▓▓▓▓▒▒░░▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▒▒▓▓▓▓▓▓▓▓▒▒▓▓██▓▓▓▓██████▓▓
+</div>
+
+    <div id="vanish" style="position: absolute; top: 33%; right: -24%; font-family: 'Monaco', 'Courier New', monospace; font-size: 16px; color: #fef1eb; white-space: pre-wrap; overflow-wrap: break-word;">
+
+    </div>
+
+  </body>
+  <script>
+      // custom mouse
+    document.addEventListener('mousemove', function(e) {
+      document.documentElement.style.setProperty('--x', (e.clientX + window.scrollX) + 'px');
+      document.documentElement.style.setProperty('--y', (e.clientY + window.scrollY) + 'px');
+    });
+  </script>
+  <script>
+  function decryptionEffect() {
+    const target = document.querySelector('.code');
+    const finalText = target.getAttribute('data-string');
+    let currentIndex = 0;
+
+    // Function to generate random text of length equal to finalText
+    let randomText = (length) => Array.from({ length }, () => String.fromCharCode(Math.random() * (126 - 33) + 33)).join('');
+
+    // Initial "decryption" animation
+    let decryptInterval = setInterval(() => {
+        if (currentIndex < finalText.length) {
+            // Update only up to currentIndex with finalText, rest remains random
+            let text = randomText(finalText.length);
+            target.textContent = finalText.substring(0, currentIndex) + text.substring(currentIndex);
+            currentIndex++;
+        } else {
+            clearInterval(decryptInterval);
+            // Ensure the final text is exactly "Georgia Tech"
+            target.textContent = finalText;
+            periodicRandomEffect();
+        }
+    }, 100); // Adjust time as necessary for the decryption effect speed
+
+    // Function to handle periodic random character animation
+    function periodicRandomEffect() {
+        function randomizeEffect() {
+            let randomIndex = Math.floor(Math.random() * finalText.length);
+            let originalChar = finalText[randomIndex];
+            let effectDuration = Math.random() * 1200 + 500; // Duration between 0.5 (500 ms) and 1.7 seconds (1700 ms)
+            let effectInterval = setInterval(() => {
+                target.textContent = target.textContent.substring(0, randomIndex) +
+                                     String.fromCharCode(Math.random() * (126 - 33) + 33) +
+                                     target.textContent.substring(randomIndex + 1);
+            }, 100); // Speed of "encrypt-decrypt" effect
+
+            setTimeout(() => {
+                clearInterval(effectInterval);
+                target.textContent = target.textContent.substring(0, randomIndex) +
+                                     originalChar +
+                                     target.textContent.substring(randomIndex + 1);
+                setTimeout(randomizeEffect, Math.random() * 4000 + 1000); // Next effect after a random time between 1 and 5 seconds
+            }, effectDuration);
+        }
+        randomizeEffect();
+    }
+}
+
+// Run the function when the document is ready
+document.addEventListener('DOMContentLoaded', decryptionEffect);
+</script>
+  <script>
+      // number animation
+    document.addEventListener("DOMContentLoaded", function() {
+      var animatedNumbers = document.querySelectorAll('.animated-number');
+      animatedNumbers.forEach(function(elem) {
+        if (!elem.getAttribute('data-animated')) {
+          var target = parseInt(elem.getAttribute('data-target'), 10);
+          var current = 0;
+          var increment = target / 40;
+
+          function updateCount() {
+            current += increment;
+            if (current < target) {
+              elem.innerText = Math.ceil(current);
+              requestAnimationFrame(updateCount);
+            } else {
+              elem.innerText = target;
+            }
+          }
+          requestAnimationFrame(updateCount);
+          elem.setAttribute('data-animated', 'true');
+        }
+      });
+    });
+  </script>
+  <script>
+      // signature animation
+    window.signature = {
+      initialize: function() {
+        var signatures = document.querySelectorAll('.signature svg');
+        signatures.forEach(function(signature) {
+          var paths = signature.querySelectorAll('path, circle, rect');
+          var delay = 0;
+          paths.forEach(function(path) {
+            var length = path.getTotalLength();
+            var previousStrokeLength = window.speed || 0;
+            var speed = length < 100 ? 20 : Math.floor(length);
+            delay += previousStrokeLength + 100;
+            path.style.transition = 'none';
+            path.setAttribute('data-length', length);
+            path.setAttribute('data-speed', speed);
+            path.setAttribute('data-delay', delay);
+            path.setAttribute('stroke-dashoffset', length);
+            path.setAttribute('stroke-dasharray', `${length},${length}`);
+          });
+        });
+      },
+      animate: function() {
+        var signatures = document.querySelectorAll('.signature svg');
+        signatures.forEach(function(signature) {
+          var paths = signature.querySelectorAll('path, circle, rect');
+          paths.forEach(function(path) {
+            var length = path.getAttribute('data-length');
+            var speed = path.getAttribute('data-speed');
+            var delay = path.getAttribute('data-delay');
+            path.style.transition = `stroke-dashoffset ${speed}ms ${delay}ms linear`;
+            path.setAttribute('stroke-dashoffset', '0');
+          });
+        });
+      }
+    };
+    document.addEventListener('DOMContentLoaded', function() {
+      window.signature.initialize();
+      var button = document.getElementById('button-signature');
+      if (button) {
+        button.addEventListener('click', function() {
+          window.signature.initialize();
+          setTimeout(function() {
+            window.signature.animate();
+          }, 500);
+        });
+      }
+    });
+    window.onload = function() {
+      window.signature.animate();
+    };
+  </script>
+</html>

@@ -160,3 +160,6 @@ dist
 
 dist/
 .bundle/
+
+# site generator
+/ssg

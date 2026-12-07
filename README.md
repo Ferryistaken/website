@@ -2,14 +2,10 @@
 
 # My Website
 
-Eleventy builds the pages. Markdown posts live in `src/posts` and are rendered with Kramdown, so a new post is a new Markdown file with `title`, `date`, and `tags`.
+The site is built by a small C program (`ssg.c`) and a Makefile. Markdown posts live in `posts/` with a `title`, `date`, and `tags` in the front matter. `make` needs a C compiler, make, and a POSIX shell. It writes `out/`. Netlify runs `make` and publishes `out`.
 
 ```bash
-bundle install
-npm install
-npm run build
+make
 ```
-
-The build writes `dist/`. Netlify runs `bundle install && npm run build` and publishes `dist`.
 
 ![Lighthouse report](https://raw.githubusercontent.com/Ferryistaken/website/master/lighthouse-report.png)
