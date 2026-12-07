@@ -4,16 +4,13 @@ title: "Create a minimize menu in bspwm"
 date: 2021-02-21T22:54:59Z
 tags: [linux, ricing, os, unix, software, noshow]
 description: Writeup to create a way to minimize windows in bspwm
+raw: true
 ---
-
-# Introduction
-
-In this guide I will show you how to create a basic minimize menu in bspwm.
-
-This is my bspwmrc:
-
-```bash
-#! /bin/sh
+<ul><li><a href="#introduction">Introduction</a></li><li><a href="#solution-create-your-own-minimize-menu">Solution: create your own minimize menu</a><ul><li><a href="#feature-list">Feature List:</a><ul><li><a href="#how-i-did-it">How I did it</a><ul><li><a href="#polybar-integration">Polybar integration</a></li></ul></li></ul></li></ul></li></ul>
+<h1 id="introduction">Introduction</h1>
+<p>In this guide I will show you how to create a basic minimize menu in bspwm.</p>
+<p>This is my bspwmrc:</p>
+<pre><code>#! /bin/sh
 
 #### MONITORS ####
 
@@ -22,31 +19,31 @@ bspc monitor -d 1 2 3 4 5 6 7 8 9 10 11
 #### UTILITIES AUTOSTART ####
 
 # keybinds
-killall -q sxhkd; sxhkd &
+killall -q sxhkd; sxhkd &amp;
 
 # polybar
-if ! [ "$DESKTOP_SESSION" = "plasma-bspwm" ];
+if ! [ &quot;$DESKTOP_SESSION&quot; = &quot;plasma-bspwm&quot; ];
 then
-	bash $HOME/.config/polybar/launchBSPWM.sh &
+	bash $HOME/.config/polybar/launchBSPWM.sh &amp;
 fi
 
 # picom
-if ! [ "$DESKTOP_SESSION" = "plasma-bspwm" ];
+if ! [ &quot;$DESKTOP_SESSION&quot; = &quot;plasma-bspwm&quot; ];
 then
-	killall -q picom; picom --config $HOME/.config/picom/picom.conf &
+	killall -q picom; picom --config $HOME/.config/picom/picom.conf &amp;
 fi
 
 # music visualizer
-if ! [ "$DESKTOP_SESSION" = "plasma-bspwm" ];
+if ! [ &quot;$DESKTOP_SESSION&quot; = &quot;plasma-bspwm&quot; ];
 then
-	killall -q glava; glava --desktop --force-mod=$(shuf -n 1 ~/.config/glava/modes.txt)&
+	killall -q glava; glava --desktop --force-mod=$(shuf -n 1 ~/.config/glava/modes.txt)&amp;
 fi
 
 
 # automatic screen lock
-if ! [ "$DESKTOP_SESSION" = "plasma-bspwm" ];
+if ! [ &quot;$DESKTOP_SESSION&quot; = &quot;plasma-bspwm&quot; ];
 then
-	pkill -f "watch -n 120 /home/ferry/Documents/scripts/lockScreenInactive.sh"; watch -n 120 $HOME/Documents/scripts/lockScreenInactive.sh&
+	pkill -f &quot;watch -n 120 /home/ferry/Documents/scripts/lockScreenInactive.sh&quot;; watch -n 120 $HOME/Documents/scripts/lockScreenInactive.sh&amp;
 fi
 
 # this makes them not steal focus
@@ -108,62 +105,54 @@ bspc rule -a Emacs state=tiled
 wmname LG3D
 
 # source the colors.
-. "${HOME}/.cache/wal/colors.sh"
+. &quot;${HOME}/.cache/wal/colors.sh&quot;
 
 # Set the border colors.
-bspc config normal_border_color "$color1"
-bspc config active_border_color "$color2"
-bspc config focused_border_color "$color15"
-bspc config presel_feedback_color "$color1"
+bspc config normal_border_color &quot;$color1&quot;
+bspc config active_border_color &quot;$color2&quot;
+bspc config focused_border_color &quot;$color15&quot;
+bspc config presel_feedback_color &quot;$color1&quot;
 
 #### APP AUTOSTART ####
 # mail and return focus
-mailspring&
-thinkorswim&
-enpass&
-sleep 10 && bspc config ignore_ewmh_focus false
-```
-
-As you can see, other than starting some programs and choosing their desktop, I didn't change a lot. This is because the best way to customize bspwm is to use its socket architecture, and calling `bspc` interactively.
-
-The only feature that I missed in bspwm was a way to minimize my windows, as I don't want to keep an "everything" desktop to throw all my other windows to.
-
-# Solution: create your own minimize menu
-
-To overcome this problem and to facilitate my workflow, I decided to implement the "Minimize" feature myself, since `bspwm` already has a "hide window" feature.  
-
-## Feature List:
-This is what features I needed:
-1. The minimized windows shouldn't be shown on the screen (pretty obvious).
-2. I should be able to choose which window to show again at any time.
-3. Everything should be cross-desktop, so that if I minimize something in desktop 1, I should be able to maximize it in desktop 6.
-
-### How I did it
-First of all, I needed a way to minimize (or "hide") windows. Fortunately bspwm has a simple way to do this: I just enable the `hidden` flag for the specific window that I wanted to hide. This can be done by running `bspc node $1 --flag hidden=on` while having a window focused. I also wanted to enable the `sticky` flag, so that the window would follow me between desktops, and I could maximize it at any time. Since i already used `sxhkd` for hotkeys, implementing this commands was as easy as creating a new entry in my `sxhkdrc`.
-```bash
-super + d
+mailspring&amp;
+thinkorswim&amp;
+enpass&amp;
+sleep 10 &amp;&amp; bspc config ignore_ewmh_focus false
+</code></pre>
+<p>As you can see, other than starting some programs and choosing their desktop, I didn’t change a lot. This is because the best way to customize bspwm is to use its socket architecture, and calling <code>bspc</code> interactively.</p>
+<p>The only feature that I missed in bspwm was a way to minimize my windows, as I don’t want to keep an “everything” desktop to throw all my other windows to.</p>
+<h1 id="solution-create-your-own-minimize-menu">Solution: create your own minimize menu</h1>
+<p>To overcome this problem and to facilitate my workflow, I decided to implement the “Minimize” feature myself, since <code>bspwm</code> already has a “hide window” feature.</p>
+<h2 id="feature-list">Feature List:</h2>
+<p>This is what features I needed:</p>
+<ol>
+<li>The minimized windows shouldn’t be shown on the screen (pretty obvious).
+</li>
+<li>I should be able to choose which window to show again at any time.
+</li>
+<li>Everything should be cross-desktop, so that if I minimize something in desktop 1, I should be able to maximize it in desktop 6.
+</li>
+</ol>
+<h3 id="how-i-did-it">How I did it</h3>
+<p>First of all, I needed a way to minimize (or “hide”) windows. Fortunately bspwm has a simple way to do this: I just enable the <code>hidden</code> flag for the specific window that I wanted to hide. This can be done by running <code>bspc node $1 --flag hidden=on</code> while having a window focused. I also wanted to enable the <code>sticky</code> flag, so that the window would follow me between desktops, and I could maximize it at any time. Since i already used <code>sxhkd</code> for hotkeys, implementing this commands was as easy as creating a new entry in my <code>sxhkdrc</code>.</p>
+<pre><code>super + d
 	bspc node $1 --flag sticky=on; bspc node $1 --flag hidden=on
-```
-I chose `d` as the modifier to hide a window because it's easy to reach and `h`(for hide) or `m`(for minimize) were already taken.  
-
-The minimize part was done, now I only needed a way to maximize the windows to bring them back.  
-
-Finding a way to maximize windows was a bit harder, since I had to find a way to query all hidden windows and choose one to maximize. In order to make it interactive I chose to use [rofi](https://github.com/davatorium/rofi) as a menu to choose which window to maximize. Since I wasn't good enough to self code a bash script to do this, I asked for help on [bspwm's reddit](https://reddit.com/r/bspwm), and [/u/torreemanuele6](https://www.reddit.com/user/torreemanuele6) helped me write [this script](https://github.com/Ferryistaken/myScripts/blob/master/showHidden.sh), which by default uses `rofi` in `dmenu` mode, but can be adjusted to use any dmenu clone.  
-
-I just added this script as a bind in my `sxhkdrc` like this:
-```bash
-super + shift + d
+</code></pre>
+<p>I chose <code>d</code> as the modifier to hide a window because it’s easy to reach and <code>h</code>(for hide) or <code>m</code>(for minimize) were already taken.</p>
+<p>The minimize part was done, now I only needed a way to maximize the windows to bring them back.</p>
+<p>Finding a way to maximize windows was a bit harder, since I had to find a way to query all hidden windows and choose one to maximize. In order to make it interactive I chose to use <a href="https://github.com/davatorium/rofi">rofi</a> as a menu to choose which window to maximize. Since I wasn’t good enough to self code a bash script to do this, I asked for help on <a href="https://reddit.com/r/bspwm">bspwm’s reddit</a>, and <a href="https://www.reddit.com/user/torreemanuele6">/u/torreemanuele6</a> helped me write <a href="https://github.com/Ferryistaken/myScripts/blob/master/showHidden.sh">this script</a>, which by default uses <code>rofi</code> in <code>dmenu</code> mode, but can be adjusted to use any dmenu clone.</p>
+<p>I just added this script as a bind in my <code>sxhkdrc</code> like this:</p>
+<pre><code>super + shift + d
 	$HOME/.scripts/showHidden.sh
-```
-And now I have a fully functioning minimize/maximize menu in bspwm!
-
-#### Polybar integration
-In order to see at all times how many windows I had open I designed a small polybar module, which I called `hiddenWindows`. This module prints the number of currently hidden windows. Here it is:
-```bash
-[module/hiddenWindows]
+</code></pre>
+<p>And now I have a fully functioning minimize/maximize menu in bspwm!</p>
+<h4 id="polybar-integration">Polybar integration</h4>
+<p>In order to see at all times how many windows I had open I designed a small polybar module, which I called <code>hiddenWindows</code>. This module prints the number of currently hidden windows. Here it is:</p>
+<pre><code>[module/hiddenWindows]
 type = custom/script
 exec = bspc query -N -n .hidden.window | wc -l
 ;format-prefix = 🔽
 format-prefix-foreground = ${colors.color4}
 interval = 2
-```
+</code></pre>

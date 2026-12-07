@@ -2,7 +2,9 @@
 
 # My Website
 
-The site is built by a small C program (`ssg.c`) and a Makefile. Markdown posts live in `posts/` with a `title`, `date`, and `tags` in the front matter. `make` needs a C compiler, make, and a POSIX shell. It writes `out/`. Netlify runs `make` and publishes `out`.
+The site is built by `ssg.c` and a Makefile. `make` needs a C compiler, make, and a POSIX shell. It writes `out/`. Netlify runs `make` and publishes `out`.
+
+Posts live in `posts/` with `title`, `date`, and `tags` in the front matter. The current posts are stored as HTML (`raw: true`) so the pages stay exact. A new post can be Markdown; md4c renders it.
 
 ```bash
 make

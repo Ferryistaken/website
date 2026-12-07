@@ -1,6 +1,5 @@
-/* ssg — a small static site generator.
- * Posts are Markdown (CommonMark via md4c). Pages are filled into HTML templates.
- * Build with: make
+/* ssg — static site generator. make && ./ssg out
+ * Pages with raw: true are copied as HTML. Anything else is CommonMark (md4c).
  */
 #define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
@@ -19,7 +18,6 @@
 #define SITE_IMAGE "/assets/img/og.png"
 #define MAX_DOCS 96
 #define MAX_TAGS 24
-#define MAX_HEADS 256
 
 static const char *ANALYTICS =
     "<!-- Google tag (gtag.js) -->\n"
@@ -73,12 +71,6 @@ struct Doc {
     char *html;
     int words;
 };
-
-typedef struct {
-    int level;
-    char *id;
-    char *inner;
-} Head;
 
 static Doc docs[MAX_DOCS];
 static int ndocs;
@@ -431,55 +423,6 @@ static void on_html(const MD_CHAR *text, MD_SIZE size, void *ud)
 }
 
 /* Kramdown emits tight lists: no <p> wrapper inside an <li> that holds one paragraph. */
-static char *tighten(const char *html)
-{
-    Buf o = {0};
-    const char *s = html ? html : "";
-    while (*s) {
-        if (!strncmp(s, "<li>", 4)) {
-            const char *p = s + 4;
-            while (*p == '\n' || *p == ' ')
-                p++;
-            if (!strncmp(p, "<p>", 3)) {
-                int depth = 1;
-                int paras = 0;
-                const char *q = s + 4;
-                while (*q && depth) {
-                    if (!strncmp(q, "<li>", 4)) {
-                        depth++;
-                        q += 4;
-                        continue;
-                    }
-                    if (!strncmp(q, "</li>", 5)) {
-                        depth--;
-                        if (depth == 0)
-                            break;
-                        q += 5;
-                        continue;
-                    }
-                    if (depth == 1 && !strncmp(q, "<p>", 3))
-                        paras++;
-                    q++;
-                }
-                if (depth == 0 && paras == 1) {
-                    bputs(&o, "<li>");
-                    p += 3;
-                    const char *end = strstr(p, "</p>");
-                    if (end && end < q) {
-                        bput(&o, p, (size_t)(end - p));
-                        s = end + 4;
-                        continue;
-                    }
-                }
-            }
-        }
-        bputc(&o, *s++);
-    }
-    if (!o.d)
-        bputs(&o, "");
-    return o.d;
-}
-
 static char *render_md(const char *md)
 {
     if (!md)
@@ -511,175 +454,7 @@ static int word_count(const char *s)
 
 /* Smart punctuation in Markdown, outside code fences, inline code, and HTML tags.
  * Apostrophes become ’, -- between words becomes an en dash, " toggles “ ”. */
-static char *smart_md(const char *md)
-{
-    Buf o = {0};
-    int fence = 0, fence_len = 0, tag = 0, dq = 1, bol = 1;
-    char fence_ch = 0;
-    const char *s = md ? md : "";
-    while (*s) {
-        if (*s == '\n') {
-            bputc(&o, '\n');
-            s++;
-            bol = 1;
-            continue;
-        }
-        if (fence) {
-            if (bol) {
-                int sp = 0;
-                while (s[sp] == ' ' && sp < 4)
-                    sp++;
-                int n = 0;
-                while (s[sp + n] == fence_ch)
-                    n++;
-                if (n >= fence_len) {
-                    bput(&o, s, (size_t)(sp + n));
-                    s += sp + n;
-                    fence = 0;
-                    bol = 0;
-                    continue;
-                }
-            }
-            bputc(&o, *s++);
-            bol = 0;
-            continue;
-        }
-        if (bol && !tag) {
-            int sp = 0;
-            while (s[sp] == ' ' && sp < 4)
-                sp++;
-            char c = s[sp];
-            if ((c == '`' || c == '~') && s[sp] ) {
-                int n = 0;
-                while (s[sp + n] == c)
-                    n++;
-                if (n >= 3) {
-                    bput(&o, s, (size_t)(sp + n));
-                    s += sp + n;
-                    fence = 1;
-                    fence_ch = c;
-                    fence_len = n;
-                    bol = 0;
-                    continue;
-                }
-            }
-        }
-        if (*s == '`' && !tag) {
-            int n = 0;
-            while (s[n] == '`')
-                n++;
-            const char *q = s + n;
-            const char *end = NULL;
-            while (*q) {
-                if (*q == '`') {
-                    int m = 0;
-                    while (q[m] == '`')
-                        m++;
-                    if (m == n) {
-                        end = q + m;
-                        break;
-                    }
-                    q += m;
-                } else
-                    q++;
-            }
-            if (end) {
-                bput(&o, s, (size_t)(end - s));
-                s = end;
-            } else {
-                bput(&o, s, (size_t)n);
-                s += n;
-            }
-            bol = 0;
-            continue;
-        }
-        if (!tag && *s == '<')
-            tag = 1;
-        if (tag) {
-            bputc(&o, *s);
-            if (*s == '>')
-                tag = 0;
-            s++;
-            bol = 0;
-            continue;
-        }
-        if (s[0] == '-' && s[1] == '-' && s[2] != '-' && (s == md || s[-1] != '-')) {
-            bputs(&o, "\xE2\x80\x93");
-            s += 2;
-            bol = 0;
-            continue;
-        }
-        if (*s == '"') {
-            bputs(&o, dq ? "\xE2\x80\x9C" : "\xE2\x80\x9D");
-            dq = !dq;
-            s++;
-            bol = 0;
-            continue;
-        }
-        if (*s == '\'') {
-            int open = (s == md) || isspace((unsigned char)s[-1]) ||
-                       s[-1] == '(' || s[-1] == '[';
-            bputs(&o, open ? "\xE2\x80\x98" : "\xE2\x80\x99");
-            s++;
-            bol = 0;
-            continue;
-        }
-        bputc(&o, *s++);
-        bol = 0;
-    }
-    if (!o.d)
-        bputs(&o, "");
-    return o.d;
-}
-
 /* Smart quotes in HTML text nodes, outside code and pre. */
-static char *smart_html(const char *html)
-{
-    Buf o = {0};
-    int pre = 0, code = 0, dq = 1;
-    const char *s = html ? html : "";
-    while (*s) {
-        if (*s == '<') {
-            const char *e = strchr(s, '>');
-            if (!e) {
-                bputs(&o, s);
-                break;
-            }
-            size_t n = (size_t)(e - s + 1);
-            if (n >= 4 && !strncmp(s, "<pre", 4) && (s[4] == '>' || s[4] == ' '))
-                pre++;
-            else if (n >= 5 && !strncmp(s, "</pre", 5))
-                pre = pre > 0 ? pre - 1 : 0;
-            else if (!pre && n >= 5 && !strncmp(s, "<code", 5) && (s[5] == '>' || s[5] == ' '))
-                code++;
-            else if (!pre && n >= 6 && !strncmp(s, "</code", 6))
-                code = code > 0 ? code - 1 : 0;
-            bput(&o, s, n);
-            s = e + 1;
-            continue;
-        }
-        if (pre || code) {
-            bputc(&o, *s++);
-            continue;
-        }
-        if (*s == '"') {
-            bputs(&o, dq ? "\xE2\x80\x9C" : "\xE2\x80\x9D");
-            dq = !dq;
-            s++;
-            continue;
-        }
-        if (*s == '\'') {
-            bputs(&o, "\xE2\x80\x99");
-            s++;
-            continue;
-        }
-        bputc(&o, *s++);
-    }
-    if (!o.d)
-        bputs(&o, "");
-    return o.d;
-}
-
 static void slugify(const char *inner, char *out, size_t n)
 {
     size_t i = 0;
@@ -709,138 +484,6 @@ static void slugify(const char *inner, char *out, size_t n)
     while (i && out[i - 1] == '-')
         i--;
     out[i] = 0;
-}
-
-static char *add_ids_and_heads(const char *html, Head *heads, int *nh)
-{
-    Buf o = {0};
-    const char *s = html ? html : "";
-    char seen[MAX_HEADS][128];
-    int nseen = 0;
-    *nh = 0;
-    while (*s) {
-        if (s[0] == '<' && s[1] == 'h' && s[2] >= '1' && s[2] <= '6' && (s[3] == '>' || s[3] == ' ')) {
-            int level = s[2] - '0';
-            const char *gt = strchr(s, '>');
-            const char *close = gt ? strstr(gt, "</h") : NULL;
-            if (!gt || !close) {
-                bputc(&o, *s++);
-                continue;
-            }
-            int has_id = 0;
-            for (const char *q = s; q < gt - 3; q++)
-                if (!strncmp(q, " id=", 4))
-                    has_id = 1;
-            size_t inner_n = (size_t)(close - (gt + 1));
-            char *inner = xmalloc(inner_n + 1);
-            memcpy(inner, gt + 1, inner_n);
-            inner[inner_n] = 0;
-            char slug[128];
-            slugify(inner, slug, sizeof slug);
-            if (!slug[0])
-                snprintf(slug, sizeof slug, "section");
-            char id[160];
-            snprintf(id, sizeof id, "%s", slug);
-            for (int k = 0; k < nseen; k++) {
-                if (!strcmp(seen[k], id)) {
-                    snprintf(id, sizeof id, "%s-%d", slug, k);
-                    break;
-                }
-            }
-            if (nseen < MAX_HEADS)
-                snprintf(seen[nseen++], 128, "%s", id);
-            if (*nh < MAX_HEADS) {
-                heads[*nh].level = level;
-                heads[*nh].id = xstrdup(has_id ? "" : id);
-                /* if the tag already has an id, record that one */
-                if (has_id) {
-                    const char *p = strstr(s, " id=\"");
-                    if (p && p < gt) {
-                        p += 5;
-                        const char *e = strchr(p, '"');
-                        if (e && e < gt) {
-                            size_t ln = (size_t)(e - p);
-                            free(heads[*nh].id);
-                            heads[*nh].id = xmalloc(ln + 1);
-                            memcpy(heads[*nh].id, p, ln);
-                            heads[*nh].id[ln] = 0;
-                        }
-                    }
-                }
-                heads[*nh].inner = inner;
-                (*nh)++;
-            } else {
-                free(inner);
-            }
-            bput(&o, s, 3);
-            if (!has_id) {
-                bputs(&o, " id=\"");
-                bputs(&o, id);
-                bputc(&o, '"');
-            }
-            bput(&o, s + 3, (size_t)(close - (s + 3)));
-            bput(&o, close, 4); /* </hN  (4 chars) wait </h is 3 plus digit = 4 to include digit? */
-            /* close points at '<' of </hN>. We need the whole close tag. */
-            /* Rewind: we already copied up to close, then wrote 4 bytes starting at close which is "</h" + digit. Need '>'. */
-            s = close + 4; /* </hN */
-            if (*s == '>') {
-                bputc(&o, '>');
-                s++;
-            }
-            continue;
-        }
-        bputc(&o, *s++);
-    }
-    if (!o.d)
-        bputs(&o, "");
-    return o.d;
-}
-
-static char *make_toc(Head *heads, int nh)
-{
-    if (!nh)
-        return xstrdup("");
-    int floor = heads[0].level;
-    int use[MAX_HEADS], nu = 0;
-    for (int i = 0; i < nh; i++)
-        if (heads[i].level >= floor)
-            use[nu++] = i;
-    if (!nu)
-        return xstrdup("");
-    Buf o = {0};
-    int last = 0;
-    int min = heads[use[0]].level;
-    for (int u = 0; u < nu; u++) {
-        Head *h = &heads[use[u]];
-        int curr = h->level;
-        if (u == 0)
-            min = curr;
-        if (curr > last)
-            bputs(&o, "<ul>");
-        else if (curr < last) {
-            for (int k = 0; k < last - curr; k++)
-                bputs(&o, "</li></ul>");
-            bputs(&o, "</li>");
-        } else {
-            bputs(&o, "</li>");
-        }
-        bputs(&o, "<li>");
-        if (h->id[0]) {
-            bputs(&o, "<a href=\"#");
-            bputs(&o, h->id);
-            bputs(&o, "\">");
-            bputs(&o, h->inner);
-            bputs(&o, "</a>");
-        } else {
-            bputs(&o, h->inner);
-        }
-        last = curr;
-    }
-    for (int k = 0; k < last - (min - 1); k++)
-        bputs(&o, "</li></ul>");
-    if (!o.d)
-        bputs(&o, "");
-    return o.d;
 }
 
 /* Jekyll's HTML compressor drops a chunk that contains more than one </pre>. */
@@ -1061,7 +704,7 @@ static char *build_meta(Doc *d, int with_analytics)
         if (strlen(para) > 40)
             snprintf(desc, sizeof desc, "%s", para);
     }
-    if (!desc[0] && d->raw && d->html) {
+    if (!desc[0] && d->raw && d->html && d->kind && !strcmp(d->kind, "mail")) {
         char line[512];
         size_t i = 0;
         const char *s = d->html;
@@ -1152,271 +795,10 @@ static char *build_meta(Doc *d, int with_analytics)
     return b.d;
 }
 
-static int line_blank(const char *s, const char *e)
-{
-    for (; s < e; s++)
-        if (!isspace((unsigned char)*s))
-            return 0;
-    return 1;
-}
-
 /* A line that is only a void tag (<img>, <br>, <hr>). The next markdown line
  * must not stay inside the HTML block CommonMark opens for it. */
-static int line_void_tag(const char *s, const char *e)
-{
-    while (s < e && isspace((unsigned char)*s))
-        s++;
-    if (s >= e || *s != '<')
-        return 0;
-    const char *g = memchr(s, '>', (size_t)(e - s));
-    if (!g)
-        return 0;
-    for (const char *p = g + 1; p < e; p++)
-        if (!isspace((unsigned char)*p))
-            return 0;
-    s++;
-    if (*s == '/')
-        return 0;
-    char name[16];
-    int n = 0;
-    while (s < g && isalpha((unsigned char)*s) && n < 15)
-        name[n++] = (char)tolower((unsigned char)*s++);
-    name[n] = 0;
-    return !strcmp(name, "img") || !strcmp(name, "br") || !strcmp(name, "hr") ||
-           !strcmp(name, "source");
-}
-
-static int line_closer(const char *s, const char *e)
-{
-    while (s < e && isspace((unsigned char)*s))
-        s++;
-    if (s + 2 >= e || s[0] != '<' || s[1] != '/')
-        return 0;
-    const char *g = memchr(s, '>', (size_t)(e - s));
-    if (!g)
-        return 0;
-    for (const char *p = g + 1; p < e; p++)
-        if (!isspace((unsigned char)*p))
-            return 0;
-    return 1;
-}
-
-static int line_dotlist(const char *s, const char *e)
-{
-    while (s < e && (*s == ' ' || *s == '\t'))
-        s++;
-    if (s >= e || !isdigit((unsigned char)*s))
-        return 0;
-    while (s < e && isdigit((unsigned char)*s))
-        s++;
-    return s + 1 < e && s[0] == '.' && s[1] == ' ';
-}
-
-static int line_is_item(const char *s, const char *e, int *col0)
-{
-    int i = 0;
-    while (s + i < e && s[i] == ' ')
-        i++;
-    if (col0)
-        *col0 = (i == 0);
-    if (s + i + 1 >= e)
-        return 0;
-    if ((s[i] == '-' || s[i] == '*' || s[i] == '+') && s[i + 1] == ' ')
-        return 1;
-    int j = i;
-    if (!isdigit((unsigned char)s[j]))
-        return 0;
-    while (s + j < e && isdigit((unsigned char)s[j]))
-        j++;
-    return s + j + 1 < e && s[j] == '.' && s[j + 1] == ' ';
-}
-
-static int line_heading(const char *s, const char *e)
-{
-    int n = 0;
-    while (s + n < e && s[n] == '#' && n < 6)
-        n++;
-    return n > 0 && s + n < e && s[n] == ' ';
-}
-
-static int line_fence(const char *s, const char *e)
-{
-    int i = 0;
-    while (s + i < e && s[i] == ' ' && i < 4)
-        i++;
-    if (s + i + 2 >= e)
-        return 0;
-    char c = s[i];
-    if (c != '`' && c != '~')
-        return 0;
-    int n = 0;
-    while (s + i < e && s[i] == c) {
-        n++;
-        i++;
-    }
-    return n >= 3;
-}
-
 /* Kramdown parses markdown after a raw HTML block without requiring a blank
  * line, and it does not treat "1)" as a list marker. Tabs in fences stay tabs. */
-static char *prepare_md(const char *md)
-{
-    Buf o = {0};
-    const char *s = md ? md : "";
-    int fence = 0, prev_blank = 1, prev_closer = 0, prev_item = 0, swallow = 0;
-    while (*s) {
-        const char *nl = strchr(s, '\n');
-        const char *e = nl ? nl : s + strlen(s);
-        int blank = line_blank(s, e);
-        int fen = line_fence(s, e);
-        if (!fence && !blank && prev_closer) {
-            const char *t = s;
-            while (t < e && isspace((unsigned char)*t))
-                t++;
-            /* Keep a run of tags in one HTML block. Break only so the
-             * following Markdown is parsed. */
-            if (t >= e || *t != '<')
-                bputc(&o, '\n');
-        }
-        if (!fence && !blank && !prev_blank && line_dotlist(s, e))
-            bputc(&o, '\n');
-        int col0 = 0;
-        int item = !fence && !blank && !fen && line_is_item(s, e, &col0);
-        int heading = !fence && !blank && !fen && s[0] == '#' && line_heading(s, e);
-        if (fence || blank || fen || (item && col0))
-            swallow = 0;
-        else if (!prev_blank && (prev_item || swallow) && heading)
-            swallow = 1;
-        else if (!(prev_item || swallow))
-            swallow = 0;
-        if (fen) {
-            bput(&o, s, (size_t)(e - s));
-            fence = !fence;
-        } else if (fence) {
-            for (const char *p = s; p < e; p++) {
-                if (*p == '\t')
-                    bputs(&o, "@@TAB@@");
-                else
-                    bputc(&o, *p);
-            }
-        } else {
-            if (swallow)
-                bputs(&o, "    ");
-            const char *p = s;
-            while (p < e && (*p == ' ' || *p == '\t'))
-                p++;
-            const char *d = p;
-            int paren = 0;
-            if (p < e && isdigit((unsigned char)*p)) {
-                while (p < e && isdigit((unsigned char)*p))
-                    p++;
-                if (p + 1 < e && p[0] == ')' && p[1] == ' ')
-                    paren = 1;
-            }
-            if (paren) {
-                bput(&o, s, (size_t)(d - s));
-                bput(&o, d, (size_t)(p - d));
-                bputs(&o, "\\)");
-                bput(&o, p + 1, (size_t)(e - (p + 1)));
-            } else
-                bput(&o, s, (size_t)(e - s));
-        }
-        if (nl)
-            bputc(&o, '\n');
-        prev_blank = blank;
-        prev_item = item;
-        prev_closer = !fence && !fen && (line_closer(s, e) || line_void_tag(s, e));
-        s = nl ? nl + 1 : e;
-    }
-    if (!o.d)
-        bputs(&o, "");
-    return o.d;
-}
-
-static char *expand_footnotes(const char *md)
-{
-    char *defs[32];
-    int ids[32];
-    int n = 0;
-    Buf body = {0};
-    const char *s = md ? md : "";
-    while (*s) {
-        const char *nl = strchr(s, '\n');
-        const char *e = nl ? nl : s + strlen(s);
-        if (s[0] == '[' && s[1] == '^' && isdigit((unsigned char)s[2]) && n < 32) {
-            const char *p = s + 2;
-            int id = 0;
-            while (p < e && isdigit((unsigned char)*p)) {
-                id = id * 10 + *p - '0';
-                p++;
-            }
-            if (p + 1 < e && p[0] == ']' && p[1] == ':') {
-                p += 2;
-                while (p < e && *p == ' ')
-                    p++;
-                defs[n] = xmalloc((size_t)(e - p) + 1);
-                memcpy(defs[n], p, (size_t)(e - p));
-                defs[n][e - p] = 0;
-                ids[n++] = id;
-                s = nl ? nl + 1 : e;
-                continue;
-            }
-        }
-        bput(&body, s, (size_t)(e - s));
-        if (nl)
-            bputc(&body, '\n');
-        s = nl ? nl + 1 : e;
-    }
-    if (!body.d)
-        bputs(&body, "");
-    if (!n)
-        return body.d;
-    Buf out = {0};
-    for (char *p = body.d; *p;) {
-        if (p[0] == '[' && p[1] == '^' && isdigit((unsigned char)p[2])) {
-            char *q = p + 2;
-            int id = 0;
-            while (isdigit((unsigned char)*q)) {
-                id = id * 10 + *q - '0';
-                q++;
-            }
-            if (q[0] == ']' && q[1] != ':') {
-                char tmp[192];
-                snprintf(tmp, sizeof tmp,
-                         "<sup id=\"fnref:%d\"><a href=\"#fn:%d\" class=\"footnote\" rel=\"footnote\" role=\"doc-noteref\">%d</a></sup>",
-                         id, id, id);
-                bputs(&out, tmp);
-                p = q + 1;
-                continue;
-            }
-        }
-        bputc(&out, *p++);
-    }
-    free(body.d);
-    bputs(&out, "\n<div class=\"footnotes\" role=\"doc-endnotes\">\n  <ol>\n");
-    for (int i = 0; i < n; i++) {
-        char *h = render_md(defs[i]);
-        char *end = strstr(h, "</p>");
-        char pre[64];
-        snprintf(pre, sizeof pre, "    <li id=\"fn:%d\">\n      ", ids[i]);
-        bputs(&out, pre);
-        if (end) {
-            bput(&out, h, (size_t)(end - h));
-            bputs(&out, "\xC2\xA0<a href=\"#fnref:");
-            char num[16];
-            snprintf(num, sizeof num, "%d", ids[i]);
-            bputs(&out, num);
-            bputs(&out, "\" class=\"reversefootnote\" role=\"doc-backlink\">&#8617;</a></p>\n");
-        } else
-            bputs(&out, h);
-        bputs(&out, "    </li>\n");
-        free(h);
-        free(defs[i]);
-    }
-    bputs(&out, "  </ol>\n</div>\n");
-    return out.d;
-}
-
 /* ---- documents -------------------------------------------------------- */
 
 static int is_md(const char *name)
@@ -1495,52 +877,7 @@ static void load_doc(const char *path, const char *kind)
         snprintf(u, sizeof u, "/%s/", d->slug);
         d->url = xstrdup(u);
     }
-    if (d->raw)
-        d->html = xstrdup(body);
-    else {
-        char *pre = prepare_md(body);
-        char *smart = smart_md(pre);
-        free(pre);
-        char *fn = expand_footnotes(smart);
-        free(smart);
-        char *mdraw = render_md(fn);
-        free(fn);
-        char *tight = tighten(mdraw);
-        free(mdraw);
-        char *md = tight;
-        /* Jekyll's rouge <code> has no language class, so highlight.js auto-detects. */
-        for (char *p = md; (p = strstr(p, "<code class=\"language-"));) {
-            char *gt = strchr(p, '>');
-            if (!gt)
-                break;
-            memmove(p + 5, gt, strlen(gt) + 1);
-        }
-        for (char *p = md; (p = strstr(p, "@@TAB@@"));) {
-            *p = '\t';
-            memmove(p + 1, p + 7, strlen(p + 7) + 1);
-        }
-        char *sm = md;
-        Head heads[MAX_HEADS];
-        int nh = 0;
-        char *with = add_ids_and_heads(sm, heads, &nh);
-        free(sm);
-        char *toc = make_toc(heads, nh);
-        for (int i = 0; i < nh; i++) {
-            free(heads[i].id);
-            free(heads[i].inner);
-        }
-        if (!d->words_set)
-            d->words = word_count(with);
-        Buf bodyb = {0};
-        if (!strcmp(kind, "post") && toc[0]) {
-            bputs(&bodyb, toc);
-            bputc(&bodyb, '\n');
-        }
-        bputs(&bodyb, with);
-        free(toc);
-        free(with);
-        d->html = bodyb.d;
-    }
+    d->html = d->raw ? xstrdup(body) : render_md(body);
     if (d->raw && !d->words_set)
         d->words = word_count(d->html);
     free(text);
@@ -2191,7 +1528,7 @@ int main(int argc, char **argv)
 {
     const char *root = argc > 1 ? argv[1] : "out";
     tmpl_post = read_file("templates/post.html");
-    tmpl_home = read_file("templates/home.html");
+    tmpl_home = read_file("pages/home.html");
     tmpl_blog = read_file("templates/blog.html");
     tmpl_header = read_file("templates/header.html");
     tmpl_nav = read_file("templates/navbar.html");

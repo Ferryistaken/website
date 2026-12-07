@@ -2,8 +2,8 @@
 layout: post
 permalink: /resume.html
 description: "Alessandro Ferrari, Eng @ Until Labs. Narrowing the gap between computing and biology."
+raw: true
 ---
-
 <!DOCTYPE html>
 <html>
   <head>
@@ -14,4 +14,3 @@ description: "Alessandro Ferrari, Eng @ Until Labs. Narrowing the gap between co
     <p>If you are not redirected, <a href="/assets/af-resume.pdf">click here</a>.</p>
   </body>
 </html>
-

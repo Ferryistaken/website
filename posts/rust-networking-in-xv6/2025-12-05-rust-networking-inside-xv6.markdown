@@ -5,455 +5,490 @@ date: 2025-12-05T10:59:13Z
 tags: [linux, os, hardware]
 description: Writing the networking stack for xv6 in Rust
 words: 5703
+raw: true
 ---
 
-# Intro
-
-In my [previous post](/rust-inside-xv6/) I explained how to compile and link Rust modules for the x86 target, showing how to print a simple message from rust to the xv6 console.
-
-In this guide I will expand on the framework explained above, implementing interrupt-driven networking with a single TCP socket (similar to *BSD) in the xv6 kernel, fully written in Rust, using the Intel e1000 network card.
-
-On top of this, this project is built on the [public xv6 source](https://github.com/mit-pdos/xv6-public) (instead of my school's private xv6 fork) meaning that I can show the [full repo](https://github.com/Ferryistaken/xv6-public).
-
-I will then show this functionality by telling ChatGPT 5.1 what syscalls it has access to and making it write a userspace HTTP server.
-
-# e1000 xv6 Driver layer
-
-There are a lot of [great guides](https://xiayingp.gitbook.io/build_a_os/labs/lab-10-networking-part-1) explaining how the e1000 works and how to interface to it in xv6.
-
-On a very basic level:
-- You first **initialize** the card by sending it a series of numbers over PCI.
-    - On the internet you'll find [very extensive docs](https://courses.cs.washington.edu/courses/cse451/16au/readings/e1000.pdf) explaining exactly what everything does, but ChatGPT does a good job at making it so that you don't have to read through function codes.
-- When the e1000 NIC **receives** a packet, it writes it to a circular buffer and generates an interrupt
-- When you want to **transmit** a packet, you write a packet to a separate circular buffer and set a flag.
-
-The kernel should therefore map these buffers into memory and then use MMIO to read and write to the network card.
-
-![ring_buffer](/assets/posts/xv6-networking/ring_buffer.png)
-> *From the docs linked above*
-
-How I chose to implement this was by having four main functions:
-
-1. `e1000_init(void)`
-    - Reads card, maps memory, sends codes to set the card in the right mode.
-2. `e1000_tx(data, len)`
-    - Given ethernet frames (and its length), write packets to the circular buffer.
-3. `e1000_rx_poll(buf, len)`
-    - Check the NIC RX ring, if we received a packet, read it into buf.
-4. `e1000_intr(void)`
-    - The interrupt handler, when we receive an interrupt, pass control to the Rust handler.
-
-## Init e1000
-```c
-void
-e1000_init(void)
-{
-  ioapicenable(IRQ_E1000, 0);
-  uint bus = 0;
-  uint slot = 3;
-
-  uint bar0 = pci_config_read32(bus, slot, 0, 0x10);
-  uint mmio_pa = bar0 & ~0xF;
-
-  uint pa_page = mmio_pa & ~(PGSIZE - 1);
-  void *va_page = (void*)P2V(pa_page);
-  uint mmio_size = 0x4000; // 4 pages
-
-  int perm = PTE_W | PTE_P;
-
-  if(mappages(kpgdir, va_page, mmio_size, pa_page, perm) < 0){
-    cprintf("e1000: mappages failed for mmio_pa=0x%x\n", mmio_pa);
-    return;
-  }
-
-  // Reload CR3 so CPU picks up new mapping
-  lcr3(V2P(kpgdir));
-
-  e1000_regs = (volatile uint *)P2V(mmio_pa);
-  cprintf("e1000: BAR0=0x%x mmio_pa=0x%x regs=%p\n", bar0, mmio_pa, e1000_regs);
-
-  uint status = e1000_read_reg(E1000_STATUS);
-  cprintf("e1000: status=0x%x\n", status);
-
-  // Enable bus mastering + memory space on the PCI device
-  uint cmd = pci_config_read32(bus, slot, 0, 0x04);
-  ushort cmd_lo = cmd & 0xFFFF;
-
-  // Bit 1 = Memory Space Enable, Bit 2 = Bus Master Enable
-  cmd_lo |= 0x0002; // MSE
-  cmd_lo |= 0x0004; // BME
-
-  cmd = (cmd & 0xFFFF0000) | cmd_lo;
-  pci_config_write32(bus, slot, 0, 0x04, cmd);
-
-  cprintf("e1000: PCI CMD=0x%x\n", cmd_lo);
-
-  // Init TX ring
-  int i;
-  for(i = 0; i < TX_RING_SIZE; i++){
-    tx_ring[i].addr_lo = V2P(tx_bufs[i]);
-    tx_ring[i].addr_hi = 0;
-    tx_ring[i].length  = 0;
-    tx_ring[i].cso     = 0;
-    tx_ring[i].cmd     = E1000_TXD_CMD_RS | E1000_TXD_CMD_IFCS;
-    tx_ring[i].status  = E1000_TXD_STAT_DD;  // mark free
-    tx_ring[i].css     = 0;
-    tx_ring[i].special = 0;
-  }
-
-  e1000_write_reg(E1000_TDBAL, V2P(tx_ring));
-  e1000_write_reg(E1000_TDBAH, 0);
-  e1000_write_reg(E1000_TDLEN, sizeof(tx_ring));
-  e1000_write_reg(E1000_TDH, 0);
-  e1000_write_reg(E1000_TDT, 0);
-  tx_tail = 0;
-
-  // Init RX ring
-  for(i = 0; i < RX_RING_SIZE; i++){
-    rx_ring[i].addr_lo = V2P(rx_bufs[i]);
-    rx_ring[i].addr_hi = 0;
-    rx_ring[i].length  = 0;
-    rx_ring[i].csum    = 0;
-    rx_ring[i].status  = 0;   // owned by NIC
-    rx_ring[i].errors  = 0;
-    rx_ring[i].special = 0;
-  }
-
-  e1000_write_reg(E1000_RDBAL, V2P(rx_ring));
-  e1000_write_reg(E1000_RDBAH, 0);
-  e1000_write_reg(E1000_RDLEN, sizeof(rx_ring));
-  e1000_write_reg(E1000_RDH, 0);
-  e1000_write_reg(E1000_RDT, RX_RING_SIZE - 1);
-  rx_next = 0;
-
-  // 5) Configure transmit control
-  uint tctl = 0;
-  tctl |= E1000_TCTL_EN;   // enable TX
-  tctl |= E1000_TCTL_PSP;  // pad short packets
-  tctl |= (0x10 << E1000_TCTL_CT_SHIFT);   // collision threshold ~16
-  tctl |= (0x40 << E1000_TCTL_COLD_SHIFT); // collision distance ~64
-  e1000_write_reg(E1000_TCTL, tctl);
-
-  // 6) Configure inter-packet gap
-  uint tipg = 0;
-  tipg |= E1000_TIPG_IPGT;
-  tipg |= (E1000_TIPG_IPGR1 << E1000_TIPG_IPGR1_SHIFT);
-  tipg |= (E1000_TIPG_IPGR2 << E1000_TIPG_IPGR2_SHIFT);
-  e1000_write_reg(E1000_TIPG, tipg);
-
-  // 7) Configure receive control
-  uint rctl = 0;
-  rctl |= E1000_RCTL_EN;        // enable RX
-  rctl |= E1000_RCTL_BAM;       // accept broadcast
-  rctl |= E1000_RCTL_UPE;       // accept all unicast
-  rctl |= E1000_RCTL_MPE;       // accept all multicast
-  rctl |= E1000_RCTL_SZ_2048;   // 2K buffers
-  rctl |= E1000_RCTL_SECRC;     // strip CRC
-  e1000_write_reg(E1000_RCTL, rctl);
-
-  e1000_write_reg(E1000_IMC, 0xffffffff);  // mask all
-  (void)e1000_read_reg(E1000_ICR);         // clear pending
-  e1000_write_reg(E1000_IMS,
-                  E1000_IMS_RXT0 |   // RX timer / normal receive
-                  E1000_IMS_RXO  |   // RX overrun (optional)
-                  E1000_IMS_RXDMT0 | // RX desc low watermark
-                  E1000_IMS_TXDW);   // TX descriptor write-back
-
-  // debug: read back RCTL to confirm
-  uint rctl_read = e1000_read_reg(E1000_RCTL);
-  cprintf("e1000: RCTL=0x%x\n", rctl_read);
-
-  (void)e1000_test_send;
-  // e1000_test_send();  // optional
-
-  cprintf("e1000: initialized\n");
-
-  // Initialize Rust+smoltcp stack now that NIC is ready.
-  rust_net_init();
-}
-```
-
-## Transmit frame
-```c
-int
-e1000_tx(const void *data, int len)
-{
-  if(len <= 0 || len > PKT_BUF_SIZE)
-    return -1;
-
-  int tdt = e1000_read_reg(E1000_TDT);
-  struct e1000_tx_desc *d = &tx_ring[tdt];
-
-  cprintf("e1000_tx: tdt=%d status=0x%x\n", tdt, d->status);
-
-  if((d->status & E1000_TXD_STAT_DD) == 0){
-    cprintf("e1000_tx: ring full at %d\n", tdt);
-    return -1;
-  }
-
-  memmove(tx_bufs[tdt], data, len);
-
-  d->length = len;
-  d->status = 0;
-  d->cmd = E1000_TXD_CMD_RS | E1000_TXD_CMD_EOP | E1000_TXD_CMD_IFCS;
-
-  tdt = (tdt + 1) % TX_RING_SIZE;
-  e1000_write_reg(E1000_TDT, tdt);
-
-  cprintf("e1000_tx: queued len=%d new TDT=%d\n", len, tdt);
-  return 0;
-}
-```
-
-## Read frame
-```c
-int
-e1000_rx_poll(uchar *buf, int maxlen)
-{
-  struct e1000_rx_desc *d = &rx_ring[rx_next];
-
-  if((d->status & E1000_RXD_STAT_DD) == 0)
-    return -1;
-
-  int n = 0;
-
-  if((d->status & E1000_RXD_STAT_EOP) == 0){
-    cprintf("e1000: RX fragment, dropping (len=%d status=0x%x)\n",
-                  d->length, d->status);
-    // n stays 0 -> caller won't use this packet
-    goto rearm;
-  }
-
-  n = d->length;
-  if(n > maxlen)
-    n = maxlen;
-
-  memmove(buf, rx_bufs[rx_next], n);
-
-rearm:
-  d->status = 0;
-  d->errors = 0;
-
-  rx_next = (rx_next + 1) % RX_RING_SIZE;
-  int rdt = (rx_next + RX_RING_SIZE - 1) % RX_RING_SIZE;
-  e1000_write_reg(E1000_RDT, rdt);
-
-  return n;
-}
-```
-
-## Handle Interrupt
-```c
-void
-e1000_intr(void)
-{
-  uint icr = e1000_read_reg(E1000_ICR);
-
-  if(icr == 0)
-    return;
-
-  // RX-related interrupt?
-  if(icr & (E1000_ICR_RXT0 | E1000_ICR_RXDMT0 | E1000_ICR_RXO)){
-    // Let Rust+smoltcp pull packets with e1000_rx_poll() and handle them.
-    cprintf("handling packet in rust\n");
-    rust_net_poll();
-  }
-
-  if(icr & E1000_ICR_TXDW){
-    cprintf("e1000: TXDW\n");
-  }
-
-  (void)e1000_debug_dump;
-}
-```
-
-# OS Layer
-## "Manual" Networking
-
-I started the project by implementing my own TCP/IP stack, however I realized early on that it would have involved writing hundreds of lines of code handling every specific IP protocols that I wanted (ICMP, HTTP, just to name a few) by reading their spec and manually creating all the specific packets, and I have no interest in doing so right now, given that this is an OS-focused project.
-
-
-```rust
-/// Inside the interrupt handler
-...
-    match ethertype {
-        0x0806 => {
-            // ARP
-            unsafe { puts_const(b"rust_net_rx: ARP frame\n\0") };
-            arp_rx(payload, src, dst);
-        }
-        0x0800 => {
-            // IPv4
-            unsafe { puts_const(b"rust_net_rx: IPv4 frame\n\0") };
-            ipv4_rx(payload, src, dst);
-        }
-        _ => {
-            // unsupported ethertype, drop silently for now
-        }
-...
-
-/// Example of a ~120loc function just to handle basic ARP packets.
-/// Most of the funciton is just manually building the correct buffers.
-fn arp_rx(payload: &[u8], src_mac: &[u8], _dst_mac: &[u8]) {
-    // We assume Ethernet/IPv4 ARP, which is 28 bytes minimum.
-    if payload.len() < 28 || src_mac.len() < 6 {
-        return;
-    }
-
-    let htype = u16::from_be_bytes([payload[0], payload[1]]);
-    let ptype = u16::from_be_bytes([payload[2], payload[3]]);
-    let hlen  = payload[4];
-    let plen  = payload[5];
-    let oper  = u16::from_be_bytes([payload[6], payload[7]]);
-
-    // Only handle Ethernet (1) + IPv4 (0x0800), MAC len 6, IP len 4
-    if htype != 1 || ptype != 0x0800 || hlen != 6 || plen != 4 {
-        return;
-    }
-
-    // Layout:
-    // [ 8..14 ] sender hw
-    // [14..18] sender IP
-    // [18..24] target hw
-    // [24..28] target IP
-    let sha = &payload[8..14];   // sender MAC
-    let spa = &payload[14..18];  // sender IP
-    let tpa = &payload[24..28];  // target IP
-...
-```
-> *Snippet of what the could would have looked like was I to implement everything by myself. Hopefully you can see how this isn't aligned with the scope of this project.*
-
-## The smoltcp crate
-
-After some research I came across [`smoltcp`](https://github.com/smoltcp-rs/smoltcp), a *"standalone, event-driven TCP/IP stack that is designed for bare-metal, real-time systems"*. Very importantly, this crate compiles with `no_std`, making it an excellent choice for xv6 development.
-
-The simplicity of this crate is what drew me to it. A [`Device`](https://docs.rs/smoltcp/latest/smoltcp/phy/trait.Device.html) only needs to implement `receive`, `transmit`, and `capabilities`. With these three methods done (which are really only 2, since capabilities is just a way to describe the device's capabilities.), we basically have a fully functional TCP/IP stack. For my `xv6` e1000 driver, these implementations looked like:
-
-```rust
-impl Device for Xv6Device {
-    type RxToken<'a> = Xv6RxToken<'a> where Self: 'a;
-    type TxToken<'a> = Xv6TxToken<'a> where Self: 'a;
-
-    fn capabilities(&self) -> DeviceCapabilities {
-        let mut caps = DeviceCapabilities::default();
-        caps.medium = Medium::Ethernet;
-        caps.max_transmission_unit = MAX_FRAME_SIZE as usize;
-        caps
-    }
-
-    fn receive(
-        &mut self,
-        _timestamp: Instant,
-    ) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
-        unsafe { puts_const(b"rust: smoltcp receive() got frame\n\0"); }
-
-        self.rx_len = 0;
-        // ↓ C function
-        let n = unsafe { e1000_rx_poll(self.rx_buf.as_mut_ptr(), MAX_FRAME_SIZE as c_int) };
-        if n <= 0 {
-            return None;
-        }
-
-        self.rx_len = n as usize;
-        let rx = Xv6RxToken {
-            buffer: &self.rx_buf[..self.rx_len],
-        };
-        let tx = Xv6TxToken {
-            buffer: &mut self.tx_buf[..],
-        };
-        Some((rx, tx))
-    }
-
-    fn transmit(&mut self, _timestamp: Instant) -> Option<Self::TxToken<'_>> {
-        unsafe { puts_const(b"rust: smoltcp transmit() called\n\0"); }
-        Some(Xv6TxToken {
-            buffer: &mut self.tx_buf[..],
-        })
-    }
-}
-
-struct Xv6Device {
-    rx_buf: [u8; MAX_FRAME_SIZE],
-    rx_len: usize,
-    tx_buf: [u8; MAX_FRAME_SIZE],
-}
-
-impl Xv6Device {
-    const fn new() -> Self {
-        Self {
-            rx_buf: [0; MAX_FRAME_SIZE],
-            rx_len: 0,
-            tx_buf: [0; MAX_FRAME_SIZE],
-        }
-    }
-}
-
-struct Xv6RxToken<'a> {
-    buffer: &'a [u8],
-}
-
-struct Xv6TxToken<'a> {
-    buffer: &'a mut [u8],
-}
-
-impl<'a> RxToken for Xv6RxToken<'a> {
-    fn consume<R, F>(self, f: F) -> R
-    where
-        F: FnOnce(&[u8]) -> R,
-    {
-        f(self.buffer)
-    }
-}
-
-impl<'a> TxToken for Xv6TxToken<'a> {
-    fn consume<R, F>(self, len: usize, f: F) -> R
-    where
-        F: FnOnce(&mut [u8]) -> R,
-    {
-        let slice = &mut self.buffer[..len];
-        let result = f(slice);
-
-        unsafe {
-            puts_const(b"rust: smoltcp TxToken::consume, sending frame\n\0");
-            // ↓ C function
-            e1000_tx(slice.as_ptr(), len as c_int);
-        }
-
-        result
-    }
-}
-
-```
-
-With this done, we have a working TCP/IP stack that we can use from the xv6 kernel, however the user still has no way to access these resources.
-
-# OS Syscall Layer
-
-To give the user access to networking resources, I chose to implement 4 syscalls:
-
-- `int  net_listen(int port);`
-    - Listen on TCP port `port`.
-- `int  net_accept(void);`
-    - Returns 1 if a connection is established, 0 if not yet, -1 on error.
-- `int  net_recv(void *buf, int n);`
-    - Returns bytes read, 0 if no data, -1 on error.
-- `int net_send(void *buf, int n);`
-    - Returns bytes sent, 0 if would-block, -1 on error.
-- `int net_close(void);`
-    - Close current connection.
-
-## C Side
-
-On the C side, these functions simply do argument parsing and pass the control to the Rust module:
-
-```C
-int
+<div>
+      <ul><li><a href="#intro">Intro</a></li><li><a href="#e1000-xv6-driver-layer">e1000 xv6 Driver layer</a><ul><li><a href="#init-e1000">Init e1000</a></li><li><a href="#transmit-frame">Transmit frame</a></li><li><a href="#read-frame">Read frame</a></li><li><a href="#handle-interrupt">Handle Interrupt</a></li></ul></li><li><a href="#os-layer">OS Layer</a><ul><li><a href="#manual-networking">“Manual” Networking</a></li><li><a href="#the-smoltcp-crate">The smoltcp crate</a></li></ul></li><li><a href="#os-syscall-layer">OS Syscall Layer</a><ul><li><a href="#c-side">C Side</a></li><li><a href="#rust-side">Rust Side</a></li></ul></li><li><a href="#testing--conclusion">Testing &amp; Conclusion</a></li><li><a href="#code--patch">Code &amp; Patch</a><ul><li><a href="#thanks--acknowledgements">Thanks &amp; Acknowledgements</a></li></ul></li></ul></li></ul>
+      <h1 id="intro">Intro</h1>
+
+<p>In my <a href="/rust-inside-xv6/">previous post</a> I explained how to compile and link Rust modules for the x86 target, showing how to print a simple message from rust to the xv6 console.</p>
+
+<p>In this guide I will expand on the framework explained above, implementing interrupt-driven networking with a single TCP socket (similar to *BSD) in the xv6 kernel, fully written in Rust, using the Intel e1000 network card.</p>
+
+<p>On top of this, this project is built on the <a href="https://github.com/mit-pdos/xv6-public">public xv6 source</a> (instead of my school’s private xv6 fork) meaning that I can show the <a href="https://github.com/Ferryistaken/xv6-public">full repo</a>.</p>
+
+<p>I will then show this functionality by telling ChatGPT 5.1 what syscalls it has access to and making it write a userspace HTTP server.</p>
+
+<h1 id="e1000-xv6-driver-layer">e1000 xv6 Driver layer</h1>
+
+<p>There are a lot of <a href="https://xiayingp.gitbook.io/build_a_os/labs/lab-10-networking-part-1">great guides</a> explaining how the e1000 works and how to interface to it in xv6.</p>
+
+<p>On a very basic level:</p>
+<ul>
+  <li>You first <strong>initialize</strong> the card by sending it a series of numbers over PCI.
+    <ul>
+      <li>On the internet you’ll find <a href="https://courses.cs.washington.edu/courses/cse451/16au/readings/e1000.pdf">very extensive docs</a> explaining exactly what everything does, but ChatGPT does a good job at making it so that you don’t have to read through function codes.</li>
+    </ul>
+  </li>
+  <li>When the e1000 NIC <strong>receives</strong> a packet, it writes it to a circular buffer and generates an interrupt</li>
+  <li>When you want to <strong>transmit</strong> a packet, you write a packet to a separate circular buffer and set a flag.</li>
+</ul>
+
+<p>The kernel should therefore map these buffers into memory and then use MMIO to read and write to the network card.</p>
+
+<p><img src="/assets/posts/xv6-networking/ring_buffer.png" alt="ring_buffer" /></p>
+<blockquote>
+  <p><em>From the docs linked above</em></p>
+</blockquote>
+
+<p>How I chose to implement this was by having four main functions:</p>
+
+<ol>
+  <li><code class="language-plaintext highlighter-rouge">e1000_init(void)</code>
+    <ul>
+      <li>Reads card, maps memory, sends codes to set the card in the right mode.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">e1000_tx(data, len)</code>
+    <ul>
+      <li>Given ethernet frames (and its length), write packets to the circular buffer.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">e1000_rx_poll(buf, len)</code>
+    <ul>
+      <li>Check the NIC RX ring, if we received a packet, read it into buf.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">e1000_intr(void)</code>
+    <ul>
+      <li>The interrupt handler, when we receive an interrupt, pass control to the Rust handler.</li>
+    </ul>
+  </li>
+</ol>
+
+<h2 id="init-e1000">Init e1000</h2>
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span>
+<span class="nf">e1000_init</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span>
+<span class="p">{</span>
+  <span class="n">ioapicenable</span><span class="p">(</span><span class="n">IRQ_E1000</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+  <span class="n">uint</span> <span class="n">bus</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">uint</span> <span class="n">slot</span> <span class="o">=</span> <span class="mi">3</span><span class="p">;</span>
+
+  <span class="n">uint</span> <span class="n">bar0</span> <span class="o">=</span> <span class="n">pci_config_read32</span><span class="p">(</span><span class="n">bus</span><span class="p">,</span> <span class="n">slot</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mh">0x10</span><span class="p">);</span>
+  <span class="n">uint</span> <span class="n">mmio_pa</span> <span class="o">=</span> <span class="n">bar0</span> <span class="o">&amp;</span> <span class="o">~</span><span class="mh">0xF</span><span class="p">;</span>
+
+  <span class="n">uint</span> <span class="n">pa_page</span> <span class="o">=</span> <span class="n">mmio_pa</span> <span class="o">&amp;</span> <span class="o">~</span><span class="p">(</span><span class="n">PGSIZE</span> <span class="o">-</span> <span class="mi">1</span><span class="p">);</span>
+  <span class="kt">void</span> <span class="o">*</span><span class="n">va_page</span> <span class="o">=</span> <span class="p">(</span><span class="kt">void</span><span class="o">*</span><span class="p">)</span><span class="n">P2V</span><span class="p">(</span><span class="n">pa_page</span><span class="p">);</span>
+  <span class="n">uint</span> <span class="n">mmio_size</span> <span class="o">=</span> <span class="mh">0x4000</span><span class="p">;</span> <span class="c1">// 4 pages</span>
+
+  <span class="kt">int</span> <span class="n">perm</span> <span class="o">=</span> <span class="n">PTE_W</span> <span class="o">|</span> <span class="n">PTE_P</span><span class="p">;</span>
+
+  <span class="k">if</span><span class="p">(</span><span class="n">mappages</span><span class="p">(</span><span class="n">kpgdir</span><span class="p">,</span> <span class="n">va_page</span><span class="p">,</span> <span class="n">mmio_size</span><span class="p">,</span> <span class="n">pa_page</span><span class="p">,</span> <span class="n">perm</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">){</span>
+    <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: mappages failed for mmio_pa=0x%x</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">mmio_pa</span><span class="p">);</span>
+    <span class="k">return</span><span class="p">;</span>
+  <span class="p">}</span>
+
+  <span class="c1">// Reload CR3 so CPU picks up new mapping</span>
+  <span class="n">lcr3</span><span class="p">(</span><span class="n">V2P</span><span class="p">(</span><span class="n">kpgdir</span><span class="p">));</span>
+
+  <span class="n">e1000_regs</span> <span class="o">=</span> <span class="p">(</span><span class="k">volatile</span> <span class="n">uint</span> <span class="o">*</span><span class="p">)</span><span class="n">P2V</span><span class="p">(</span><span class="n">mmio_pa</span><span class="p">);</span>
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: BAR0=0x%x mmio_pa=0x%x regs=%p</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">bar0</span><span class="p">,</span> <span class="n">mmio_pa</span><span class="p">,</span> <span class="n">e1000_regs</span><span class="p">);</span>
+
+  <span class="n">uint</span> <span class="n">status</span> <span class="o">=</span> <span class="n">e1000_read_reg</span><span class="p">(</span><span class="n">E1000_STATUS</span><span class="p">);</span>
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: status=0x%x</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">status</span><span class="p">);</span>
+
+  <span class="c1">// Enable bus mastering + memory space on the PCI device</span>
+  <span class="n">uint</span> <span class="n">cmd</span> <span class="o">=</span> <span class="n">pci_config_read32</span><span class="p">(</span><span class="n">bus</span><span class="p">,</span> <span class="n">slot</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mh">0x04</span><span class="p">);</span>
+  <span class="n">ushort</span> <span class="n">cmd_lo</span> <span class="o">=</span> <span class="n">cmd</span> <span class="o">&amp;</span> <span class="mh">0xFFFF</span><span class="p">;</span>
+
+  <span class="c1">// Bit 1 = Memory Space Enable, Bit 2 = Bus Master Enable</span>
+  <span class="n">cmd_lo</span> <span class="o">|=</span> <span class="mh">0x0002</span><span class="p">;</span> <span class="c1">// MSE</span>
+  <span class="n">cmd_lo</span> <span class="o">|=</span> <span class="mh">0x0004</span><span class="p">;</span> <span class="c1">// BME</span>
+
+  <span class="n">cmd</span> <span class="o">=</span> <span class="p">(</span><span class="n">cmd</span> <span class="o">&amp;</span> <span class="mh">0xFFFF0000</span><span class="p">)</span> <span class="o">|</span> <span class="n">cmd_lo</span><span class="p">;</span>
+  <span class="n">pci_config_write32</span><span class="p">(</span><span class="n">bus</span><span class="p">,</span> <span class="n">slot</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mh">0x04</span><span class="p">,</span> <span class="n">cmd</span><span class="p">);</span>
+
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: PCI CMD=0x%x</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">cmd_lo</span><span class="p">);</span>
+
+  <span class="c1">// Init TX ring</span>
+  <span class="kt">int</span> <span class="n">i</span><span class="p">;</span>
+  <span class="k">for</span><span class="p">(</span><span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">TX_RING_SIZE</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">){</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">addr_lo</span> <span class="o">=</span> <span class="n">V2P</span><span class="p">(</span><span class="n">tx_bufs</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">addr_hi</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">length</span>  <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">cso</span>     <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">cmd</span>     <span class="o">=</span> <span class="n">E1000_TXD_CMD_RS</span> <span class="o">|</span> <span class="n">E1000_TXD_CMD_IFCS</span><span class="p">;</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">status</span>  <span class="o">=</span> <span class="n">E1000_TXD_STAT_DD</span><span class="p">;</span>  <span class="c1">// mark free</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">css</span>     <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">tx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">special</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="p">}</span>
+
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TDBAL</span><span class="p">,</span> <span class="n">V2P</span><span class="p">(</span><span class="n">tx_ring</span><span class="p">));</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TDBAH</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TDLEN</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">tx_ring</span><span class="p">));</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TDH</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TDT</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+  <span class="n">tx_tail</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+
+  <span class="c1">// Init RX ring</span>
+  <span class="k">for</span><span class="p">(</span><span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">RX_RING_SIZE</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">){</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">addr_lo</span> <span class="o">=</span> <span class="n">V2P</span><span class="p">(</span><span class="n">rx_bufs</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">addr_hi</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">length</span>  <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">csum</span>    <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">status</span>  <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>   <span class="c1">// owned by NIC</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">errors</span>  <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">rx_ring</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">special</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="p">}</span>
+
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RDBAL</span><span class="p">,</span> <span class="n">V2P</span><span class="p">(</span><span class="n">rx_ring</span><span class="p">));</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RDBAH</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RDLEN</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">rx_ring</span><span class="p">));</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RDH</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RDT</span><span class="p">,</span> <span class="n">RX_RING_SIZE</span> <span class="o">-</span> <span class="mi">1</span><span class="p">);</span>
+  <span class="n">rx_next</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+
+  <span class="c1">// 5) Configure transmit control</span>
+  <span class="n">uint</span> <span class="n">tctl</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">tctl</span> <span class="o">|=</span> <span class="n">E1000_TCTL_EN</span><span class="p">;</span>   <span class="c1">// enable TX</span>
+  <span class="n">tctl</span> <span class="o">|=</span> <span class="n">E1000_TCTL_PSP</span><span class="p">;</span>  <span class="c1">// pad short packets</span>
+  <span class="n">tctl</span> <span class="o">|=</span> <span class="p">(</span><span class="mh">0x10</span> <span class="o">&lt;&lt;</span> <span class="n">E1000_TCTL_CT_SHIFT</span><span class="p">);</span>   <span class="c1">// collision threshold ~16</span>
+  <span class="n">tctl</span> <span class="o">|=</span> <span class="p">(</span><span class="mh">0x40</span> <span class="o">&lt;&lt;</span> <span class="n">E1000_TCTL_COLD_SHIFT</span><span class="p">);</span> <span class="c1">// collision distance ~64</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TCTL</span><span class="p">,</span> <span class="n">tctl</span><span class="p">);</span>
+
+  <span class="c1">// 6) Configure inter-packet gap</span>
+  <span class="n">uint</span> <span class="n">tipg</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">tipg</span> <span class="o">|=</span> <span class="n">E1000_TIPG_IPGT</span><span class="p">;</span>
+  <span class="n">tipg</span> <span class="o">|=</span> <span class="p">(</span><span class="n">E1000_TIPG_IPGR1</span> <span class="o">&lt;&lt;</span> <span class="n">E1000_TIPG_IPGR1_SHIFT</span><span class="p">);</span>
+  <span class="n">tipg</span> <span class="o">|=</span> <span class="p">(</span><span class="n">E1000_TIPG_IPGR2</span> <span class="o">&lt;&lt;</span> <span class="n">E1000_TIPG_IPGR2_SHIFT</span><span class="p">);</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TIPG</span><span class="p">,</span> <span class="n">tipg</span><span class="p">);</span>
+
+  <span class="c1">// 7) Configure receive control</span>
+  <span class="n">uint</span> <span class="n">rctl</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">rctl</span> <span class="o">|=</span> <span class="n">E1000_RCTL_EN</span><span class="p">;</span>        <span class="c1">// enable RX</span>
+  <span class="n">rctl</span> <span class="o">|=</span> <span class="n">E1000_RCTL_BAM</span><span class="p">;</span>       <span class="c1">// accept broadcast</span>
+  <span class="n">rctl</span> <span class="o">|=</span> <span class="n">E1000_RCTL_UPE</span><span class="p">;</span>       <span class="c1">// accept all unicast</span>
+  <span class="n">rctl</span> <span class="o">|=</span> <span class="n">E1000_RCTL_MPE</span><span class="p">;</span>       <span class="c1">// accept all multicast</span>
+  <span class="n">rctl</span> <span class="o">|=</span> <span class="n">E1000_RCTL_SZ_2048</span><span class="p">;</span>   <span class="c1">// 2K buffers</span>
+  <span class="n">rctl</span> <span class="o">|=</span> <span class="n">E1000_RCTL_SECRC</span><span class="p">;</span>     <span class="c1">// strip CRC</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RCTL</span><span class="p">,</span> <span class="n">rctl</span><span class="p">);</span>
+
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_IMC</span><span class="p">,</span> <span class="mh">0xffffffff</span><span class="p">);</span>  <span class="c1">// mask all</span>
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">e1000_read_reg</span><span class="p">(</span><span class="n">E1000_ICR</span><span class="p">);</span>         <span class="c1">// clear pending</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_IMS</span><span class="p">,</span>
+                  <span class="n">E1000_IMS_RXT0</span> <span class="o">|</span>   <span class="c1">// RX timer / normal receive</span>
+                  <span class="n">E1000_IMS_RXO</span>  <span class="o">|</span>   <span class="c1">// RX overrun (optional)</span>
+                  <span class="n">E1000_IMS_RXDMT0</span> <span class="o">|</span> <span class="c1">// RX desc low watermark</span>
+                  <span class="n">E1000_IMS_TXDW</span><span class="p">);</span>   <span class="c1">// TX descriptor write-back</span>
+
+  <span class="c1">// debug: read back RCTL to confirm</span>
+  <span class="n">uint</span> <span class="n">rctl_read</span> <span class="o">=</span> <span class="n">e1000_read_reg</span><span class="p">(</span><span class="n">E1000_RCTL</span><span class="p">);</span>
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: RCTL=0x%x</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">rctl_read</span><span class="p">);</span>
+
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">e1000_test_send</span><span class="p">;</span>
+  <span class="c1">// e1000_test_send();  // optional</span>
+
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: initialized</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+
+  <span class="c1">// Initialize Rust+smoltcp stack now that NIC is ready.</span>
+  <span class="n">rust_net_init</span><span class="p">();</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h2 id="transmit-frame">Transmit frame</h2>
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">int</span>
+<span class="nf">e1000_tx</span><span class="p">(</span><span class="k">const</span> <span class="kt">void</span> <span class="o">*</span><span class="n">data</span><span class="p">,</span> <span class="kt">int</span> <span class="n">len</span><span class="p">)</span>
+<span class="p">{</span>
+  <span class="k">if</span><span class="p">(</span><span class="n">len</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">len</span> <span class="o">&gt;</span> <span class="n">PKT_BUF_SIZE</span><span class="p">)</span>
+    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+
+  <span class="kt">int</span> <span class="n">tdt</span> <span class="o">=</span> <span class="n">e1000_read_reg</span><span class="p">(</span><span class="n">E1000_TDT</span><span class="p">);</span>
+  <span class="k">struct</span> <span class="n">e1000_tx_desc</span> <span class="o">*</span><span class="n">d</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">tx_ring</span><span class="p">[</span><span class="n">tdt</span><span class="p">];</span>
+
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000_tx: tdt=%d status=0x%x</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">tdt</span><span class="p">,</span> <span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span><span class="p">);</span>
+
+  <span class="k">if</span><span class="p">((</span><span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span> <span class="o">&amp;</span> <span class="n">E1000_TXD_STAT_DD</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">){</span>
+    <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000_tx: ring full at %d</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">tdt</span><span class="p">);</span>
+    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+  <span class="p">}</span>
+
+  <span class="n">memmove</span><span class="p">(</span><span class="n">tx_bufs</span><span class="p">[</span><span class="n">tdt</span><span class="p">],</span> <span class="n">data</span><span class="p">,</span> <span class="n">len</span><span class="p">);</span>
+
+  <span class="n">d</span><span class="o">-&gt;</span><span class="n">length</span> <span class="o">=</span> <span class="n">len</span><span class="p">;</span>
+  <span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">d</span><span class="o">-&gt;</span><span class="n">cmd</span> <span class="o">=</span> <span class="n">E1000_TXD_CMD_RS</span> <span class="o">|</span> <span class="n">E1000_TXD_CMD_EOP</span> <span class="o">|</span> <span class="n">E1000_TXD_CMD_IFCS</span><span class="p">;</span>
+
+  <span class="n">tdt</span> <span class="o">=</span> <span class="p">(</span><span class="n">tdt</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="n">TX_RING_SIZE</span><span class="p">;</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_TDT</span><span class="p">,</span> <span class="n">tdt</span><span class="p">);</span>
+
+  <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000_tx: queued len=%d new TDT=%d</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">len</span><span class="p">,</span> <span class="n">tdt</span><span class="p">);</span>
+  <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h2 id="read-frame">Read frame</h2>
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">int</span>
+<span class="nf">e1000_rx_poll</span><span class="p">(</span><span class="n">uchar</span> <span class="o">*</span><span class="n">buf</span><span class="p">,</span> <span class="kt">int</span> <span class="n">maxlen</span><span class="p">)</span>
+<span class="p">{</span>
+  <span class="k">struct</span> <span class="n">e1000_rx_desc</span> <span class="o">*</span><span class="n">d</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">rx_ring</span><span class="p">[</span><span class="n">rx_next</span><span class="p">];</span>
+
+  <span class="k">if</span><span class="p">((</span><span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span> <span class="o">&amp;</span> <span class="n">E1000_RXD_STAT_DD</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+
+  <span class="kt">int</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+
+  <span class="k">if</span><span class="p">((</span><span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span> <span class="o">&amp;</span> <span class="n">E1000_RXD_STAT_EOP</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">){</span>
+    <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: RX fragment, dropping (len=%d status=0x%x)</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span>
+                  <span class="n">d</span><span class="o">-&gt;</span><span class="n">length</span><span class="p">,</span> <span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span><span class="p">);</span>
+    <span class="c1">// n stays 0 -&gt; caller won't use this packet</span>
+    <span class="k">goto</span> <span class="n">rearm</span><span class="p">;</span>
+  <span class="p">}</span>
+
+  <span class="n">n</span> <span class="o">=</span> <span class="n">d</span><span class="o">-&gt;</span><span class="n">length</span><span class="p">;</span>
+  <span class="k">if</span><span class="p">(</span><span class="n">n</span> <span class="o">&gt;</span> <span class="n">maxlen</span><span class="p">)</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="n">maxlen</span><span class="p">;</span>
+
+  <span class="n">memmove</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span> <span class="n">rx_bufs</span><span class="p">[</span><span class="n">rx_next</span><span class="p">],</span> <span class="n">n</span><span class="p">);</span>
+
+<span class="nl">rearm:</span>
+  <span class="n">d</span><span class="o">-&gt;</span><span class="n">status</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+  <span class="n">d</span><span class="o">-&gt;</span><span class="n">errors</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+
+  <span class="n">rx_next</span> <span class="o">=</span> <span class="p">(</span><span class="n">rx_next</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="n">RX_RING_SIZE</span><span class="p">;</span>
+  <span class="kt">int</span> <span class="n">rdt</span> <span class="o">=</span> <span class="p">(</span><span class="n">rx_next</span> <span class="o">+</span> <span class="n">RX_RING_SIZE</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="n">RX_RING_SIZE</span><span class="p">;</span>
+  <span class="n">e1000_write_reg</span><span class="p">(</span><span class="n">E1000_RDT</span><span class="p">,</span> <span class="n">rdt</span><span class="p">);</span>
+
+  <span class="k">return</span> <span class="n">n</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h2 id="handle-interrupt">Handle Interrupt</h2>
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span>
+<span class="nf">e1000_intr</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span>
+<span class="p">{</span>
+  <span class="n">uint</span> <span class="n">icr</span> <span class="o">=</span> <span class="n">e1000_read_reg</span><span class="p">(</span><span class="n">E1000_ICR</span><span class="p">);</span>
+
+  <span class="k">if</span><span class="p">(</span><span class="n">icr</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">return</span><span class="p">;</span>
+
+  <span class="c1">// RX-related interrupt?</span>
+  <span class="k">if</span><span class="p">(</span><span class="n">icr</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">E1000_ICR_RXT0</span> <span class="o">|</span> <span class="n">E1000_ICR_RXDMT0</span> <span class="o">|</span> <span class="n">E1000_ICR_RXO</span><span class="p">)){</span>
+    <span class="c1">// Let Rust+smoltcp pull packets with e1000_rx_poll() and handle them.</span>
+    <span class="n">cprintf</span><span class="p">(</span><span class="s">"handling packet in rust</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+    <span class="n">rust_net_poll</span><span class="p">();</span>
+  <span class="p">}</span>
+
+  <span class="k">if</span><span class="p">(</span><span class="n">icr</span> <span class="o">&amp;</span> <span class="n">E1000_ICR_TXDW</span><span class="p">){</span>
+    <span class="n">cprintf</span><span class="p">(</span><span class="s">"e1000: TXDW</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+  <span class="p">}</span>
+
+  <span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">e1000_debug_dump</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h1 id="os-layer">OS Layer</h1>
+<h2 id="manual-networking">“Manual” Networking</h2>
+
+<p>I started the project by implementing my own TCP/IP stack, however I realized early on that it would have involved writing hundreds of lines of code handling every specific IP protocols that I wanted (ICMP, HTTP, just to name a few) by reading their spec and manually creating all the specific packets, and I have no interest in doing so right now, given that this is an OS-focused project.</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cd">/// Inside the interrupt handler</span>
+<span class="o">...</span>
+    <span class="k">match</span> <span class="n">ethertype</span> <span class="p">{</span>
+        <span class="mi">0x0806</span> <span class="k">=&gt;</span> <span class="p">{</span>
+            <span class="c1">// ARP</span>
+            <span class="k">unsafe</span> <span class="p">{</span> <span class="nf">puts_const</span><span class="p">(</span><span class="s">b"rust_net_rx: ARP frame</span><span class="se">\n\0</span><span class="s">"</span><span class="p">)</span> <span class="p">};</span>
+            <span class="nf">arp_rx</span><span class="p">(</span><span class="n">payload</span><span class="p">,</span> <span class="n">src</span><span class="p">,</span> <span class="n">dst</span><span class="p">);</span>
+        <span class="p">}</span>
+        <span class="mi">0x0800</span> <span class="k">=&gt;</span> <span class="p">{</span>
+            <span class="c1">// IPv4</span>
+            <span class="k">unsafe</span> <span class="p">{</span> <span class="nf">puts_const</span><span class="p">(</span><span class="s">b"rust_net_rx: IPv4 frame</span><span class="se">\n\0</span><span class="s">"</span><span class="p">)</span> <span class="p">};</span>
+            <span class="nf">ipv4_rx</span><span class="p">(</span><span class="n">payload</span><span class="p">,</span> <span class="n">src</span><span class="p">,</span> <span class="n">dst</span><span class="p">);</span>
+        <span class="p">}</span>
+        <span class="n">_</span> <span class="k">=&gt;</span> <span class="p">{</span>
+            <span class="c1">// unsupported ethertype, drop silently for now</span>
+        <span class="p">}</span>
+<span class="o">...</span>
+
+<span class="cd">/// Example of a ~120loc function just to handle basic ARP packets.</span>
+<span class="cd">/// Most of the funciton is just manually building the correct buffers.</span>
+<span class="k">fn</span> <span class="nf">arp_rx</span><span class="p">(</span><span class="n">payload</span><span class="p">:</span> <span class="o">&amp;</span><span class="p">[</span><span class="nb">u8</span><span class="p">],</span> <span class="n">src_mac</span><span class="p">:</span> <span class="o">&amp;</span><span class="p">[</span><span class="nb">u8</span><span class="p">],</span> <span class="n">_dst_mac</span><span class="p">:</span> <span class="o">&amp;</span><span class="p">[</span><span class="nb">u8</span><span class="p">])</span> <span class="p">{</span>
+    <span class="c1">// We assume Ethernet/IPv4 ARP, which is 28 bytes minimum.</span>
+    <span class="k">if</span> <span class="n">payload</span><span class="nf">.len</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mi">28</span> <span class="p">||</span> <span class="n">src_mac</span><span class="nf">.len</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mi">6</span> <span class="p">{</span>
+        <span class="k">return</span><span class="p">;</span>
+    <span class="p">}</span>
+
+    <span class="k">let</span> <span class="n">htype</span> <span class="o">=</span> <span class="nn">u16</span><span class="p">::</span><span class="nf">from_be_bytes</span><span class="p">([</span><span class="n">payload</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">payload</span><span class="p">[</span><span class="mi">1</span><span class="p">]]);</span>
+    <span class="k">let</span> <span class="n">ptype</span> <span class="o">=</span> <span class="nn">u16</span><span class="p">::</span><span class="nf">from_be_bytes</span><span class="p">([</span><span class="n">payload</span><span class="p">[</span><span class="mi">2</span><span class="p">],</span> <span class="n">payload</span><span class="p">[</span><span class="mi">3</span><span class="p">]]);</span>
+    <span class="k">let</span> <span class="n">hlen</span>  <span class="o">=</span> <span class="n">payload</span><span class="p">[</span><span class="mi">4</span><span class="p">];</span>
+    <span class="k">let</span> <span class="n">plen</span>  <span class="o">=</span> <span class="n">payload</span><span class="p">[</span><span class="mi">5</span><span class="p">];</span>
+    <span class="k">let</span> <span class="n">oper</span>  <span class="o">=</span> <span class="nn">u16</span><span class="p">::</span><span class="nf">from_be_bytes</span><span class="p">([</span><span class="n">payload</span><span class="p">[</span><span class="mi">6</span><span class="p">],</span> <span class="n">payload</span><span class="p">[</span><span class="mi">7</span><span class="p">]]);</span>
+
+    <span class="c1">// Only handle Ethernet (1) + IPv4 (0x0800), MAC len 6, IP len 4</span>
+    <span class="k">if</span> <span class="n">htype</span> <span class="o">!=</span> <span class="mi">1</span> <span class="p">||</span> <span class="n">ptype</span> <span class="o">!=</span> <span class="mi">0x0800</span> <span class="p">||</span> <span class="n">hlen</span> <span class="o">!=</span> <span class="mi">6</span> <span class="p">||</span> <span class="n">plen</span> <span class="o">!=</span> <span class="mi">4</span> <span class="p">{</span>
+        <span class="k">return</span><span class="p">;</span>
+    <span class="p">}</span>
+
+    <span class="c1">// Layout:</span>
+    <span class="c1">// [ 8..14 ] sender hw</span>
+    <span class="c1">// [14..18] sender IP</span>
+    <span class="c1">// [18..24] target hw</span>
+    <span class="c1">// [24..28] target IP</span>
+    <span class="k">let</span> <span class="n">sha</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">payload</span><span class="p">[</span><span class="mi">8</span><span class="o">..</span><span class="mi">14</span><span class="p">];</span>   <span class="c1">// sender MAC</span>
+    <span class="k">let</span> <span class="n">spa</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">payload</span><span class="p">[</span><span class="mi">14</span><span class="o">..</span><span class="mi">18</span><span class="p">];</span>  <span class="c1">// sender IP</span>
+    <span class="k">let</span> <span class="n">tpa</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">payload</span><span class="p">[</span><span class="mi">24</span><span class="o">..</span><span class="mi">28</span><span class="p">];</span>  <span class="c1">// target IP</span>
+<span class="o">...</span>
+</code></pre></div></div>
+<blockquote>
+  <p><em>Snippet of what the could would have looked like was I to implement everything by myself. Hopefully you can see how this isn’t aligned with the scope of this project.</em></p>
+</blockquote>
+
+<h2 id="the-smoltcp-crate">The smoltcp crate</h2>
+
+<p>After some research I came across <a href="https://github.com/smoltcp-rs/smoltcp"><code class="language-plaintext highlighter-rouge">smoltcp</code></a>, a <em>“standalone, event-driven TCP/IP stack that is designed for bare-metal, real-time systems”</em>. Very importantly, this crate compiles with <code class="language-plaintext highlighter-rouge">no_std</code>, making it an excellent choice for xv6 development.</p>
+
+<p>The simplicity of this crate is what drew me to it. A <a href="https://docs.rs/smoltcp/latest/smoltcp/phy/trait.Device.html"><code class="language-plaintext highlighter-rouge">Device</code></a> only needs to implement <code class="language-plaintext highlighter-rouge">receive</code>, <code class="language-plaintext highlighter-rouge">transmit</code>, and <code class="language-plaintext highlighter-rouge">capabilities</code>. With these three methods done (which are really only 2, since capabilities is just a way to describe the device’s capabilities.), we basically have a fully functional TCP/IP stack. For my <code class="language-plaintext highlighter-rouge">xv6</code> e1000 driver, these implementations looked like:</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">impl</span> <span class="n">Device</span> <span class="k">for</span> <span class="n">Xv6Device</span> <span class="p">{</span>
+    <span class="k">type</span> <span class="n">RxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="o">=</span> <span class="n">Xv6RxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="k">where</span> <span class="k">Self</span><span class="p">:</span> <span class="nv">'a</span><span class="p">;</span>
+    <span class="k">type</span> <span class="n">TxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="o">=</span> <span class="n">Xv6TxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="k">where</span> <span class="k">Self</span><span class="p">:</span> <span class="nv">'a</span><span class="p">;</span>
+
+    <span class="k">fn</span> <span class="nf">capabilities</span><span class="p">(</span><span class="o">&amp;</span><span class="k">self</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="n">DeviceCapabilities</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="k">mut</span> <span class="n">caps</span> <span class="o">=</span> <span class="nn">DeviceCapabilities</span><span class="p">::</span><span class="nf">default</span><span class="p">();</span>
+        <span class="n">caps</span><span class="py">.medium</span> <span class="o">=</span> <span class="nn">Medium</span><span class="p">::</span><span class="n">Ethernet</span><span class="p">;</span>
+        <span class="n">caps</span><span class="py">.max_transmission_unit</span> <span class="o">=</span> <span class="n">MAX_FRAME_SIZE</span> <span class="k">as</span> <span class="nb">usize</span><span class="p">;</span>
+        <span class="n">caps</span>
+    <span class="p">}</span>
+
+    <span class="k">fn</span> <span class="nf">receive</span><span class="p">(</span>
+        <span class="o">&amp;</span><span class="k">mut</span> <span class="k">self</span><span class="p">,</span>
+        <span class="n">_timestamp</span><span class="p">:</span> <span class="n">Instant</span><span class="p">,</span>
+    <span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="p">(</span><span class="k">Self</span><span class="p">::</span><span class="n">RxToken</span><span class="o">&lt;</span><span class="nv">'_</span><span class="o">&gt;</span><span class="p">,</span> <span class="k">Self</span><span class="p">::</span><span class="n">TxToken</span><span class="o">&lt;</span><span class="nv">'_</span><span class="o">&gt;</span><span class="p">)</span><span class="o">&gt;</span> <span class="p">{</span>
+        <span class="k">unsafe</span> <span class="p">{</span> <span class="nf">puts_const</span><span class="p">(</span><span class="s">b"rust: smoltcp receive() got frame</span><span class="se">\n\0</span><span class="s">"</span><span class="p">);</span> <span class="p">}</span>
+
+        <span class="k">self</span><span class="py">.rx_len</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+        <span class="c1">// ↓ C function</span>
+        <span class="k">let</span> <span class="n">n</span> <span class="o">=</span> <span class="k">unsafe</span> <span class="p">{</span> <span class="nf">e1000_rx_poll</span><span class="p">(</span><span class="k">self</span><span class="py">.rx_buf</span><span class="nf">.as_mut_ptr</span><span class="p">(),</span> <span class="n">MAX_FRAME_SIZE</span> <span class="k">as</span> <span class="nb">c_int</span><span class="p">)</span> <span class="p">};</span>
+        <span class="k">if</span> <span class="n">n</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="p">{</span>
+            <span class="k">return</span> <span class="nb">None</span><span class="p">;</span>
+        <span class="p">}</span>
+
+        <span class="k">self</span><span class="py">.rx_len</span> <span class="o">=</span> <span class="n">n</span> <span class="k">as</span> <span class="nb">usize</span><span class="p">;</span>
+        <span class="k">let</span> <span class="n">rx</span> <span class="o">=</span> <span class="n">Xv6RxToken</span> <span class="p">{</span>
+            <span class="n">buffer</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">self</span><span class="py">.rx_buf</span><span class="p">[</span><span class="o">..</span><span class="k">self</span><span class="py">.rx_len</span><span class="p">],</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">tx</span> <span class="o">=</span> <span class="n">Xv6TxToken</span> <span class="p">{</span>
+            <span class="n">buffer</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="k">self</span><span class="py">.tx_buf</span><span class="p">[</span><span class="o">..</span><span class="p">],</span>
+        <span class="p">};</span>
+        <span class="nf">Some</span><span class="p">((</span><span class="n">rx</span><span class="p">,</span> <span class="n">tx</span><span class="p">))</span>
+    <span class="p">}</span>
+
+    <span class="k">fn</span> <span class="nf">transmit</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span> <span class="k">self</span><span class="p">,</span> <span class="n">_timestamp</span><span class="p">:</span> <span class="n">Instant</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="k">Self</span><span class="p">::</span><span class="n">TxToken</span><span class="o">&lt;</span><span class="nv">'_</span><span class="o">&gt;&gt;</span> <span class="p">{</span>
+        <span class="k">unsafe</span> <span class="p">{</span> <span class="nf">puts_const</span><span class="p">(</span><span class="s">b"rust: smoltcp transmit() called</span><span class="se">\n\0</span><span class="s">"</span><span class="p">);</span> <span class="p">}</span>
+        <span class="nf">Some</span><span class="p">(</span><span class="n">Xv6TxToken</span> <span class="p">{</span>
+            <span class="n">buffer</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="k">self</span><span class="py">.tx_buf</span><span class="p">[</span><span class="o">..</span><span class="p">],</span>
+        <span class="p">})</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="k">struct</span> <span class="n">Xv6Device</span> <span class="p">{</span>
+    <span class="n">rx_buf</span><span class="p">:</span> <span class="p">[</span><span class="nb">u8</span><span class="p">;</span> <span class="n">MAX_FRAME_SIZE</span><span class="p">],</span>
+    <span class="n">rx_len</span><span class="p">:</span> <span class="nb">usize</span><span class="p">,</span>
+    <span class="n">tx_buf</span><span class="p">:</span> <span class="p">[</span><span class="nb">u8</span><span class="p">;</span> <span class="n">MAX_FRAME_SIZE</span><span class="p">],</span>
+<span class="p">}</span>
+
+<span class="k">impl</span> <span class="n">Xv6Device</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="k">fn</span> <span class="nf">new</span><span class="p">()</span> <span class="k">-&gt;</span> <span class="k">Self</span> <span class="p">{</span>
+        <span class="k">Self</span> <span class="p">{</span>
+            <span class="n">rx_buf</span><span class="p">:</span> <span class="p">[</span><span class="mi">0</span><span class="p">;</span> <span class="n">MAX_FRAME_SIZE</span><span class="p">],</span>
+            <span class="n">rx_len</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
+            <span class="n">tx_buf</span><span class="p">:</span> <span class="p">[</span><span class="mi">0</span><span class="p">;</span> <span class="n">MAX_FRAME_SIZE</span><span class="p">],</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="k">struct</span> <span class="n">Xv6RxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="n">buffer</span><span class="p">:</span> <span class="o">&amp;</span><span class="nv">'a</span> <span class="p">[</span><span class="nb">u8</span><span class="p">],</span>
+<span class="p">}</span>
+
+<span class="k">struct</span> <span class="n">Xv6TxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="n">buffer</span><span class="p">:</span> <span class="o">&amp;</span><span class="nv">'a</span> <span class="k">mut</span> <span class="p">[</span><span class="nb">u8</span><span class="p">],</span>
+<span class="p">}</span>
+
+<span class="k">impl</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="n">RxToken</span> <span class="k">for</span> <span class="n">Xv6RxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="k">fn</span> <span class="n">consume</span><span class="o">&lt;</span><span class="n">R</span><span class="p">,</span> <span class="n">F</span><span class="o">&gt;</span><span class="p">(</span><span class="k">self</span><span class="p">,</span> <span class="n">f</span><span class="p">:</span> <span class="n">F</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="n">R</span>
+    <span class="k">where</span>
+        <span class="n">F</span><span class="p">:</span> <span class="nf">FnOnce</span><span class="p">(</span><span class="o">&amp;</span><span class="p">[</span><span class="nb">u8</span><span class="p">])</span> <span class="k">-&gt;</span> <span class="n">R</span><span class="p">,</span>
+    <span class="p">{</span>
+        <span class="nf">f</span><span class="p">(</span><span class="k">self</span><span class="py">.buffer</span><span class="p">)</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="k">impl</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="n">TxToken</span> <span class="k">for</span> <span class="n">Xv6TxToken</span><span class="o">&lt;</span><span class="nv">'a</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="k">fn</span> <span class="n">consume</span><span class="o">&lt;</span><span class="n">R</span><span class="p">,</span> <span class="n">F</span><span class="o">&gt;</span><span class="p">(</span><span class="k">self</span><span class="p">,</span> <span class="n">len</span><span class="p">:</span> <span class="nb">usize</span><span class="p">,</span> <span class="n">f</span><span class="p">:</span> <span class="n">F</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="n">R</span>
+    <span class="k">where</span>
+        <span class="n">F</span><span class="p">:</span> <span class="nf">FnOnce</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span> <span class="p">[</span><span class="nb">u8</span><span class="p">])</span> <span class="k">-&gt;</span> <span class="n">R</span><span class="p">,</span>
+    <span class="p">{</span>
+        <span class="k">let</span> <span class="n">slice</span> <span class="o">=</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="k">self</span><span class="py">.buffer</span><span class="p">[</span><span class="o">..</span><span class="n">len</span><span class="p">];</span>
+        <span class="k">let</span> <span class="n">result</span> <span class="o">=</span> <span class="nf">f</span><span class="p">(</span><span class="n">slice</span><span class="p">);</span>
+
+        <span class="k">unsafe</span> <span class="p">{</span>
+            <span class="nf">puts_const</span><span class="p">(</span><span class="s">b"rust: smoltcp TxToken::consume, sending frame</span><span class="se">\n\0</span><span class="s">"</span><span class="p">);</span>
+            <span class="c1">// ↓ C function</span>
+            <span class="nf">e1000_tx</span><span class="p">(</span><span class="n">slice</span><span class="nf">.as_ptr</span><span class="p">(),</span> <span class="n">len</span> <span class="k">as</span> <span class="nb">c_int</span><span class="p">);</span>
+        <span class="p">}</span>
+
+        <span class="n">result</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+
+</code></pre></div></div>
+
+<p>With this done, we have a working TCP/IP stack that we can use from the xv6 kernel, however the user still has no way to access these resources.</p>
+
+<h1 id="os-syscall-layer">OS Syscall Layer</h1>
+
+<p>To give the user access to networking resources, I chose to implement 4 syscalls:</p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">int  net_listen(int port);</code>
+    <ul>
+      <li>Listen on TCP port <code class="language-plaintext highlighter-rouge">port</code>.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">int  net_accept(void);</code>
+    <ul>
+      <li>Returns 1 if a connection is established, 0 if not yet, -1 on error.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">int  net_recv(void *buf, int n);</code>
+    <ul>
+      <li>Returns bytes read, 0 if no data, -1 on error.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">int net_send(void *buf, int n);</code>
+    <ul>
+      <li>Returns bytes sent, 0 if would-block, -1 on error.</li>
+    </ul>
+  </li>
+  <li><code class="language-plaintext highlighter-rouge">int net_close(void);</code>
+    <ul>
+      <li>Close current connection.</li>
+    </ul>
+  </li>
+</ul>
+
+<h2 id="c-side">C Side</h2>
+
+<p>On the C side, these functions simply do argument parsing and pass the control to the Rust module:</p>
+
+<pre><code class="language-C">int
 sys_net_listen(void)
 {
   int port;
-  if(argint(0, &port) < 0)
+  if(argint(0, &amp;port) &lt; 0)
     return -1;
-  if(port < 0 || port > 65535)
+  if(port &lt; 0 || port &gt; 65535)
     return -1;
   return rust_net_listen(port);
 }
@@ -473,11 +508,11 @@ sys_net_recv(void)
   int len;
   char *buf;
 
-  if(argptr(0, &buf, 0) < 0) // size checked below
+  if(argptr(0, &amp;buf, 0) &lt; 0) // size checked below
     return -1;
-  if(argint(1, &len) < 0)
+  if(argint(1, &amp;len) &lt; 0)
     return -1;
-  if(len < 0)
+  if(len &lt; 0)
     return -1;
 
   return rust_net_recv(buf, len);
@@ -490,11 +525,11 @@ sys_net_send(void)
   int len;
   char *buf;
 
-  if(argptr(0, &buf, 0) < 0)
+  if(argptr(0, &amp;buf, 0) &lt; 0)
     return -1;
-  if(argint(1, &len) < 0)
+  if(argint(1, &amp;len) &lt; 0)
     return -1;
-  if(len < 0)
+  if(len &lt; 0)
     return -1;
 
   return rust_net_send(buf, len);
@@ -507,276 +542,276 @@ sys_net_close(void)
   rust_net_close();
   return 0;
 }
-```
+</code></pre>
 
-## Rust Side
+<h2 id="rust-side">Rust Side</h2>
 
-The real logic is all implement in the safe Rust module. However, due to `smoltcp`, these syscall handlers are very light:
+<p>The real logic is all implement in the safe Rust module. However, due to <code class="language-plaintext highlighter-rouge">smoltcp</code>, these syscall handlers are very light:</p>
 
-```rust
-#[no_mangle]
-pub extern "C" fn rust_net_listen(port: i32) -> i32 {
-    unsafe {
-        let sockets = match SOCKET_SET.as_mut() {
-            Some(s) => s,
-            None => return -1,
-        };
-        let handle = match TCP_HANDLE {
-            Some(h) => h,
-            None => return -1,
-        };
-        let socket = sockets.get_mut::<tcp::Socket>(handle);
-        match socket.listen(port as u16) {
-            Ok(()) => 0,
-            Err(_) => -1,
-        }
-    }
-}
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nd">#[no_mangle]</span>
+<span class="k">pub</span> <span class="k">extern</span> <span class="s">"C"</span> <span class="k">fn</span> <span class="nf">rust_net_listen</span><span class="p">(</span><span class="n">port</span><span class="p">:</span> <span class="nb">i32</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">i32</span> <span class="p">{</span>
+    <span class="k">unsafe</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="n">sockets</span> <span class="o">=</span> <span class="k">match</span> <span class="n">SOCKET_SET</span><span class="nf">.as_mut</span><span class="p">()</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">s</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">handle</span> <span class="o">=</span> <span class="k">match</span> <span class="n">TCP_HANDLE</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">h</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">h</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">socket</span> <span class="o">=</span> <span class="n">sockets</span><span class="py">.get_mut</span><span class="p">::</span><span class="o">&lt;</span><span class="nn">tcp</span><span class="p">::</span><span class="n">Socket</span><span class="o">&gt;</span><span class="p">(</span><span class="n">handle</span><span class="p">);</span>
+        <span class="k">match</span> <span class="n">socket</span><span class="nf">.listen</span><span class="p">(</span><span class="n">port</span> <span class="k">as</span> <span class="nb">u16</span><span class="p">)</span> <span class="p">{</span>
+            <span class="nf">Ok</span><span class="p">(())</span> <span class="k">=&gt;</span> <span class="mi">0</span><span class="p">,</span>
+            <span class="nf">Err</span><span class="p">(</span><span class="n">_</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
 
-#[no_mangle]
-pub extern "C" fn rust_net_accept() -> i32 {
-    unsafe {
-        let sockets = match SOCKET_SET.as_mut() {
-            Some(s) => s,
-            None => return -1,
-        };
-        let handle = match TCP_HANDLE {
-            Some(h) => h,
-            None => return -1,
-        };
-        let socket = sockets.get_mut::<tcp::Socket>(handle);
-        use smoltcp::socket::tcp::State;
-        match socket.state() {
-            State::Established => 1,
-            State::Listen | State::SynReceived | State::SynSent => 0,
-            _ => 0,
-        }
-    }
-}
+<span class="nd">#[no_mangle]</span>
+<span class="k">pub</span> <span class="k">extern</span> <span class="s">"C"</span> <span class="k">fn</span> <span class="nf">rust_net_accept</span><span class="p">()</span> <span class="k">-&gt;</span> <span class="nb">i32</span> <span class="p">{</span>
+    <span class="k">unsafe</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="n">sockets</span> <span class="o">=</span> <span class="k">match</span> <span class="n">SOCKET_SET</span><span class="nf">.as_mut</span><span class="p">()</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">s</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">handle</span> <span class="o">=</span> <span class="k">match</span> <span class="n">TCP_HANDLE</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">h</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">h</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">socket</span> <span class="o">=</span> <span class="n">sockets</span><span class="py">.get_mut</span><span class="p">::</span><span class="o">&lt;</span><span class="nn">tcp</span><span class="p">::</span><span class="n">Socket</span><span class="o">&gt;</span><span class="p">(</span><span class="n">handle</span><span class="p">);</span>
+        <span class="k">use</span> <span class="nn">smoltcp</span><span class="p">::</span><span class="nn">socket</span><span class="p">::</span><span class="nn">tcp</span><span class="p">::</span><span class="n">State</span><span class="p">;</span>
+        <span class="k">match</span> <span class="n">socket</span><span class="nf">.state</span><span class="p">()</span> <span class="p">{</span>
+            <span class="nn">State</span><span class="p">::</span><span class="n">Established</span> <span class="k">=&gt;</span> <span class="mi">1</span><span class="p">,</span>
+            <span class="nn">State</span><span class="p">::</span><span class="n">Listen</span> <span class="p">|</span> <span class="nn">State</span><span class="p">::</span><span class="n">SynReceived</span> <span class="p">|</span> <span class="nn">State</span><span class="p">::</span><span class="n">SynSent</span> <span class="k">=&gt;</span> <span class="mi">0</span><span class="p">,</span>
+            <span class="n">_</span> <span class="k">=&gt;</span> <span class="mi">0</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
 
-#[no_mangle]
-pub extern "C" fn rust_net_recv(buf: *mut u8, len: i32) -> i32 {
-    if buf.is_null() || len <= 0 {
-        return -1;
-    }
-    unsafe {
-        let sockets = match SOCKET_SET.as_mut() {
-            Some(s) => s,
-            None => return -1,
-        };
-        let handle = match TCP_HANDLE {
-            Some(h) => h,
-            None => return -1,
-        };
-        let socket = sockets.get_mut::<tcp::Socket>(handle);
+<span class="nd">#[no_mangle]</span>
+<span class="k">pub</span> <span class="k">extern</span> <span class="s">"C"</span> <span class="k">fn</span> <span class="nf">rust_net_recv</span><span class="p">(</span><span class="n">buf</span><span class="p">:</span> <span class="o">*</span><span class="k">mut</span> <span class="nb">u8</span><span class="p">,</span> <span class="n">len</span><span class="p">:</span> <span class="nb">i32</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">i32</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="n">buf</span><span class="nf">.is_null</span><span class="p">()</span> <span class="p">||</span> <span class="n">len</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="k">unsafe</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="n">sockets</span> <span class="o">=</span> <span class="k">match</span> <span class="n">SOCKET_SET</span><span class="nf">.as_mut</span><span class="p">()</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">s</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">handle</span> <span class="o">=</span> <span class="k">match</span> <span class="n">TCP_HANDLE</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">h</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">h</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">socket</span> <span class="o">=</span> <span class="n">sockets</span><span class="py">.get_mut</span><span class="p">::</span><span class="o">&lt;</span><span class="nn">tcp</span><span class="p">::</span><span class="n">Socket</span><span class="o">&gt;</span><span class="p">(</span><span class="n">handle</span><span class="p">);</span>
 
-        if !socket.may_recv() {
-            return 0;
-        }
+        <span class="k">if</span> <span class="o">!</span><span class="n">socket</span><span class="nf">.may_recv</span><span class="p">()</span> <span class="p">{</span>
+            <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+        <span class="p">}</span>
 
-        let max_len = len as usize;
-        let mut out_n: i32 = 0;
+        <span class="k">let</span> <span class="n">max_len</span> <span class="o">=</span> <span class="n">len</span> <span class="k">as</span> <span class="nb">usize</span><span class="p">;</span>
+        <span class="k">let</span> <span class="k">mut</span> <span class="n">out_n</span><span class="p">:</span> <span class="nb">i32</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
 
-        let res = socket.recv(|data| {
-            let n = core::cmp::min(data.len(), max_len);
-            if n > 0 {
-                core::ptr::copy_nonoverlapping(data.as_ptr(), buf, n);
-            }
-            out_n = n as i32;
-            // consume n bytes, return n as the closure result
-            (n, ())
-        });
+        <span class="k">let</span> <span class="n">res</span> <span class="o">=</span> <span class="n">socket</span><span class="nf">.recv</span><span class="p">(|</span><span class="n">data</span><span class="p">|</span> <span class="p">{</span>
+            <span class="k">let</span> <span class="n">n</span> <span class="o">=</span> <span class="nn">core</span><span class="p">::</span><span class="nn">cmp</span><span class="p">::</span><span class="nf">min</span><span class="p">(</span><span class="n">data</span><span class="nf">.len</span><span class="p">(),</span> <span class="n">max_len</span><span class="p">);</span>
+            <span class="k">if</span> <span class="n">n</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="p">{</span>
+                <span class="nn">core</span><span class="p">::</span><span class="nn">ptr</span><span class="p">::</span><span class="nf">copy_nonoverlapping</span><span class="p">(</span><span class="n">data</span><span class="nf">.as_ptr</span><span class="p">(),</span> <span class="n">buf</span><span class="p">,</span> <span class="n">n</span><span class="p">);</span>
+            <span class="p">}</span>
+            <span class="n">out_n</span> <span class="o">=</span> <span class="n">n</span> <span class="k">as</span> <span class="nb">i32</span><span class="p">;</span>
+            <span class="c1">// consume n bytes, return n as the closure result</span>
+            <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="p">())</span>
+        <span class="p">});</span>
 
-        if res.is_err() {
-            -1
-        } else {
-            out_n
-        }
-    }
-}
+        <span class="k">if</span> <span class="n">res</span><span class="nf">.is_err</span><span class="p">()</span> <span class="p">{</span>
+            <span class="o">-</span><span class="mi">1</span>
+        <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+            <span class="n">out_n</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
 
-#[no_mangle]
-pub extern "C" fn rust_net_send(buf: *const u8, len: i32) -> i32 {
-    if buf.is_null() || len <= 0 {
-        return -1;
-    }
-    unsafe {
-        let sockets = match SOCKET_SET.as_mut() {
-            Some(s) => s,
-            None => return -1,
-        };
-        let handle = match TCP_HANDLE {
-            Some(h) => h,
-            None => return -1,
-        };
-        let socket = sockets.get_mut::<tcp::Socket>(handle);
+<span class="nd">#[no_mangle]</span>
+<span class="k">pub</span> <span class="k">extern</span> <span class="s">"C"</span> <span class="k">fn</span> <span class="nf">rust_net_send</span><span class="p">(</span><span class="n">buf</span><span class="p">:</span> <span class="o">*</span><span class="k">const</span> <span class="nb">u8</span><span class="p">,</span> <span class="n">len</span><span class="p">:</span> <span class="nb">i32</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">i32</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="n">buf</span><span class="nf">.is_null</span><span class="p">()</span> <span class="p">||</span> <span class="n">len</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="k">unsafe</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="n">sockets</span> <span class="o">=</span> <span class="k">match</span> <span class="n">SOCKET_SET</span><span class="nf">.as_mut</span><span class="p">()</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">s</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">handle</span> <span class="o">=</span> <span class="k">match</span> <span class="n">TCP_HANDLE</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">h</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">h</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">socket</span> <span class="o">=</span> <span class="n">sockets</span><span class="py">.get_mut</span><span class="p">::</span><span class="o">&lt;</span><span class="nn">tcp</span><span class="p">::</span><span class="n">Socket</span><span class="o">&gt;</span><span class="p">(</span><span class="n">handle</span><span class="p">);</span>
 
-        // Only send if TCP state/window allows
-        if !socket.may_send() {
-            return 0; // would block / not ready
-        }
+        <span class="c1">// Only send if TCP state/window allows</span>
+        <span class="k">if</span> <span class="o">!</span><span class="n">socket</span><span class="nf">.may_send</span><span class="p">()</span> <span class="p">{</span>
+            <span class="k">return</span> <span class="mi">0</span><span class="p">;</span> <span class="c1">// would block / not ready</span>
+        <span class="p">}</span>
 
-        let slice = core::slice::from_raw_parts(buf, len as usize);
+        <span class="k">let</span> <span class="n">slice</span> <span class="o">=</span> <span class="nn">core</span><span class="p">::</span><span class="nn">slice</span><span class="p">::</span><span class="nf">from_raw_parts</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span> <span class="n">len</span> <span class="k">as</span> <span class="nb">usize</span><span class="p">);</span>
 
-        match socket.send_slice(slice) {
-            Ok(n) => n as i32, // actual bytes queued
-            Err(_) => -1,
-        }
-    }
-}
+        <span class="k">match</span> <span class="n">socket</span><span class="nf">.send_slice</span><span class="p">(</span><span class="n">slice</span><span class="p">)</span> <span class="p">{</span>
+            <span class="nf">Ok</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">n</span> <span class="k">as</span> <span class="nb">i32</span><span class="p">,</span> <span class="c1">// actual bytes queued</span>
+            <span class="nf">Err</span><span class="p">(</span><span class="n">_</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
 
 
-#[no_mangle]
-pub extern "C" fn rust_net_close() {
-    unsafe {
-        let sockets = match SOCKET_SET.as_mut() {
-            Some(s) => s,
-            None => return,
-        };
-        let handle = match TCP_HANDLE {
-            Some(h) => h,
-            None => return,
-        };
-        let socket = sockets.get_mut::<tcp::Socket>(handle);
-        socket.close();
-    }
-}
-```
+<span class="nd">#[no_mangle]</span>
+<span class="k">pub</span> <span class="k">extern</span> <span class="s">"C"</span> <span class="k">fn</span> <span class="nf">rust_net_close</span><span class="p">()</span> <span class="p">{</span>
+    <span class="k">unsafe</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="n">sockets</span> <span class="o">=</span> <span class="k">match</span> <span class="n">SOCKET_SET</span><span class="nf">.as_mut</span><span class="p">()</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">s</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">handle</span> <span class="o">=</span> <span class="k">match</span> <span class="n">TCP_HANDLE</span> <span class="p">{</span>
+            <span class="nf">Some</span><span class="p">(</span><span class="n">h</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">h</span><span class="p">,</span>
+            <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span><span class="p">,</span>
+        <span class="p">};</span>
+        <span class="k">let</span> <span class="n">socket</span> <span class="o">=</span> <span class="n">sockets</span><span class="py">.get_mut</span><span class="p">::</span><span class="o">&lt;</span><span class="nn">tcp</span><span class="p">::</span><span class="n">Socket</span><span class="o">&gt;</span><span class="p">(</span><span class="n">handle</span><span class="p">);</span>
+        <span class="n">socket</span><span class="nf">.close</span><span class="p">();</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
 
-# Testing & Conclusion
+<h1 id="testing--conclusion">Testing &amp; Conclusion</h1>
 
-From my linux host, I've then created a tap device:
+<p>From my linux host, I’ve then created a tap device:</p>
 
-```bash
-sudo modprobe tun
-sudo ip tuntap add dev tap0 mode tap user "$USER"
-sudo ip addr add 10.0.3.1/24 dev tap0
-```
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">sudo </span>modprobe tun
+<span class="nb">sudo </span>ip tuntap add dev tap0 mode tap user <span class="s2">"</span><span class="nv">$USER</span><span class="s2">"</span>
+<span class="nb">sudo </span>ip addr add 10.0.3.1/24 dev tap0
+</code></pre></div></div>
 
-And put in on the `10.0.3.1/24` network. On the xv6 device I've then hardcoded an ip and MAC address (I don't have a dhcp server running on my host):
+<p>And put in on the <code class="language-plaintext highlighter-rouge">10.0.3.1/24</code> network. On the xv6 device I’ve then hardcoded an ip and MAC address (I don’t have a dhcp server running on my host):</p>
 
-```rust
-const MY_MAC_BYTES: [u8; 6] = [0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee];
-const MY_IP_V4: Ipv4Address = Ipv4Address::new(10, 0, 3, 2);
-```
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">const</span> <span class="n">MY_MAC_BYTES</span><span class="p">:</span> <span class="p">[</span><span class="nb">u8</span><span class="p">;</span> <span class="mi">6</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="mi">0x02</span><span class="p">,</span> <span class="mi">0xaa</span><span class="p">,</span> <span class="mi">0xbb</span><span class="p">,</span> <span class="mi">0xcc</span><span class="p">,</span> <span class="mi">0xdd</span><span class="p">,</span> <span class="mi">0xee</span><span class="p">];</span>
+<span class="k">const</span> <span class="n">MY_IP_V4</span><span class="p">:</span> <span class="n">Ipv4Address</span> <span class="o">=</span> <span class="nn">Ipv4Address</span><span class="p">::</span><span class="nf">new</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">2</span><span class="p">);</span>
+</code></pre></div></div>
 
-And asked ChatGPT to write a simple HTTP server using the syscalls written above:
+<p>And asked ChatGPT to write a simple HTTP server using the syscalls written above:</p>
 
-```c
-//server.c, generated by ChatGPT 5.1
-#include "types.h"
-#include "stat.h"
-#include "user.h"
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c1">//server.c, generated by ChatGPT 5.1</span>
+<span class="cp">#include</span> <span class="cpf">"types.h"</span><span class="cp">
+#include</span> <span class="cpf">"stat.h"</span><span class="cp">
+#include</span> <span class="cpf">"user.h"</span><span class="cp">
+</span>
+<span class="c1">// Returns 1 if request body == "close"</span>
+<span class="k">static</span> <span class="kt">int</span>
+<span class="nf">body_is_close</span><span class="p">(</span><span class="kt">char</span> <span class="o">*</span><span class="n">buf</span><span class="p">,</span> <span class="kt">int</span> <span class="n">n</span><span class="p">)</span>
+<span class="p">{</span>
+  <span class="k">if</span><span class="p">(</span><span class="n">n</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
 
-// Returns 1 if request body == "close"
-static int
-body_is_close(char *buf, int n)
-{
-  if(n <= 0) return 0;
+  <span class="c1">// find "\r\n\r\n" manually</span>
+  <span class="kt">int</span> <span class="n">i</span><span class="p">;</span>
+  <span class="k">for</span><span class="p">(</span><span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span><span class="o">+</span><span class="mi">3</span> <span class="o">&lt;</span> <span class="n">n</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">){</span>
+    <span class="k">if</span><span class="p">(</span><span class="n">buf</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>   <span class="o">==</span> <span class="sc">'\r'</span> <span class="o">&amp;&amp;</span>
+       <span class="n">buf</span><span class="p">[</span><span class="n">i</span><span class="o">+</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'\n'</span> <span class="o">&amp;&amp;</span>
+       <span class="n">buf</span><span class="p">[</span><span class="n">i</span><span class="o">+</span><span class="mi">2</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'\r'</span> <span class="o">&amp;&amp;</span>
+       <span class="n">buf</span><span class="p">[</span><span class="n">i</span><span class="o">+</span><span class="mi">3</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'\n'</span><span class="p">)</span>
+    <span class="p">{</span>
+      <span class="c1">// body begins after the blank line</span>
+      <span class="kt">int</span> <span class="n">body_start</span> <span class="o">=</span> <span class="n">i</span> <span class="o">+</span> <span class="mi">4</span><span class="p">;</span>
 
-  // find "\r\n\r\n" manually
-  int i;
-  for(i = 0; i+3 < n; i++){
-    if(buf[i]   == '\r' &&
-       buf[i+1] == '\n' &&
-       buf[i+2] == '\r' &&
-       buf[i+3] == '\n')
-    {
-      // body begins after the blank line
-      int body_start = i + 4;
+      <span class="c1">// skip spaces/newlines</span>
+      <span class="k">while</span><span class="p">(</span><span class="n">body_start</span> <span class="o">&lt;</span> <span class="n">n</span> <span class="o">&amp;&amp;</span>
+           <span class="p">(</span><span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="p">]</span> <span class="o">==</span> <span class="sc">' '</span> <span class="o">||</span>
+            <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'\n'</span> <span class="o">||</span>
+            <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'\r'</span><span class="p">))</span>
+        <span class="n">body_start</span><span class="o">++</span><span class="p">;</span>
 
-      // skip spaces/newlines
-      while(body_start < n &&
-           (buf[body_start] == ' ' ||
-            buf[body_start] == '\n' ||
-            buf[body_start] == '\r'))
-        body_start++;
+      <span class="c1">// check for "close"</span>
+      <span class="k">if</span><span class="p">(</span><span class="n">body_start</span> <span class="o">+</span> <span class="mi">5</span> <span class="o">&lt;=</span> <span class="n">n</span> <span class="o">&amp;&amp;</span>
+         <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="p">]</span>   <span class="o">==</span> <span class="sc">'c'</span> <span class="o">&amp;&amp;</span>
+         <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="o">+</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'l'</span> <span class="o">&amp;&amp;</span>
+         <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="o">+</span><span class="mi">2</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'o'</span> <span class="o">&amp;&amp;</span>
+         <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="o">+</span><span class="mi">3</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'s'</span> <span class="o">&amp;&amp;</span>
+         <span class="n">buf</span><span class="p">[</span><span class="n">body_start</span><span class="o">+</span><span class="mi">4</span><span class="p">]</span> <span class="o">==</span> <span class="sc">'e'</span><span class="p">)</span>
+        <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
 
-      // check for "close"
-      if(body_start + 5 <= n &&
-         buf[body_start]   == 'c' &&
-         buf[body_start+1] == 'l' &&
-         buf[body_start+2] == 'o' &&
-         buf[body_start+3] == 's' &&
-         buf[body_start+4] == 'e')
-        return 1;
+      <span class="k">return</span> <span class="mi">0</span><span class="p">;</span> <span class="c1">// found body, but not "close"</span>
+    <span class="p">}</span>
+  <span class="p">}</span>
+  <span class="k">return</span> <span class="mi">0</span><span class="p">;</span> <span class="c1">// didn't find end of headers</span>
+<span class="p">}</span>
 
-      return 0; // found body, but not "close"
-    }
-  }
-  return 0; // didn't find end of headers
-}
+<span class="kt">int</span>
+<span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span>
+<span class="p">{</span>
+  <span class="k">for</span><span class="p">(;;){</span>
+    <span class="c1">// Put the TCP socket back into LISTEN state each iteration.</span>
+    <span class="c1">// On first iteration the socket is Closed; later it is Closed again</span>
+    <span class="c1">// after net_close().</span>
+    <span class="k">if</span><span class="p">(</span><span class="n">net_listen</span><span class="p">(</span><span class="mi">80</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">){</span>
+      <span class="n">printf</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="s">"httpd: net_listen(80) failed</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+      <span class="n">exit</span><span class="p">();</span>
+    <span class="p">}</span>
 
-int
-main(void)
-{
-  for(;;){
-    // Put the TCP socket back into LISTEN state each iteration.
-    // On first iteration the socket is Closed; later it is Closed again
-    // after net_close().
-    if(net_listen(80) < 0){
-      printf(2, "httpd: net_listen(80) failed\n");
-      exit();
-    }
+    <span class="n">printf</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="s">"httpd: listening on port 80</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
 
-    printf(1, "httpd: listening on port 80\n");
+    <span class="c1">// Wait until the TCP connection reaches Established</span>
+    <span class="k">while</span><span class="p">(</span><span class="n">net_accept</span><span class="p">()</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+      <span class="n">sleep</span><span class="p">(</span><span class="mi">10</span><span class="p">);</span>
 
-    // Wait until the TCP connection reaches Established
-    while(net_accept() == 0)
-      sleep(10);
+    <span class="n">printf</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="s">"httpd: connection established</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
 
-    printf(1, "httpd: connection established\n");
+    <span class="kt">char</span> <span class="n">buf</span><span class="p">[</span><span class="mi">512</span><span class="p">];</span>
+    <span class="kt">int</span> <span class="n">n</span> <span class="o">=</span> <span class="n">net_recv</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">buf</span><span class="p">));</span>
 
-    char buf[512];
-    int n = net_recv(buf, sizeof(buf));
+    <span class="k">if</span><span class="p">(</span><span class="n">n</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+      <span class="n">printf</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="s">"httpd: received %d bytes</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">n</span><span class="p">);</span>
 
-    if(n > 0)
-      printf(1, "httpd: received %d bytes\n", n);
+    <span class="k">if</span><span class="p">(</span><span class="n">body_is_close</span><span class="p">(</span><span class="n">buf</span><span class="p">,</span> <span class="n">n</span><span class="p">)){</span>
+      <span class="c1">// Shutdown reply</span>
+      <span class="k">static</span> <span class="k">const</span> <span class="kt">char</span> <span class="n">hdr</span><span class="p">[]</span> <span class="o">=</span>
+        <span class="s">"HTTP/1.0 200 OK</span><span class="se">\r\n</span><span class="s">"</span>
+        <span class="s">"Content-Length: 13</span><span class="se">\r\n</span><span class="s">"</span>
+        <span class="s">"Content-Type: text/plain</span><span class="se">\r\n</span><span class="s">"</span>
+        <span class="s">"</span><span class="se">\r\n</span><span class="s">"</span><span class="p">;</span>
+      <span class="k">static</span> <span class="k">const</span> <span class="kt">char</span> <span class="n">body</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"shutting down</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span> <span class="c1">// 13 bytes</span>
 
-    if(body_is_close(buf, n)){
-      // Shutdown reply
-      static const char hdr[] =
-        "HTTP/1.0 200 OK\r\n"
-        "Content-Length: 13\r\n"
-        "Content-Type: text/plain\r\n"
-        "\r\n";
-      static const char body[] = "shutting down\n"; // 13 bytes
+      <span class="n">net_send</span><span class="p">((</span><span class="kt">void</span><span class="o">*</span><span class="p">)</span><span class="n">hdr</span><span class="p">,</span>  <span class="k">sizeof</span><span class="p">(</span><span class="n">hdr</span><span class="p">)</span>  <span class="o">-</span> <span class="mi">1</span><span class="p">);</span>
+      <span class="n">net_send</span><span class="p">((</span><span class="kt">void</span><span class="o">*</span><span class="p">)</span><span class="n">body</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">body</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">);</span>
+      <span class="n">net_close</span><span class="p">();</span>
 
-      net_send((void*)hdr,  sizeof(hdr)  - 1);
-      net_send((void*)body, sizeof(body) - 1);
-      net_close();
+      <span class="n">printf</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="s">"httpd: close command received, exiting.</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+      <span class="n">exit</span><span class="p">();</span>
+    <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+      <span class="c1">// Normal reply</span>
+      <span class="k">static</span> <span class="k">const</span> <span class="kt">char</span> <span class="n">hdr</span><span class="p">[]</span> <span class="o">=</span>
+        <span class="s">"HTTP/1.0 200 OK</span><span class="se">\r\n</span><span class="s">"</span>
+        <span class="s">"Content-Length: 13</span><span class="se">\r\n</span><span class="s">"</span>
+        <span class="s">"Content-Type: text/plain</span><span class="se">\r\n</span><span class="s">"</span>
+        <span class="s">"</span><span class="se">\r\n</span><span class="s">"</span><span class="p">;</span>
+      <span class="k">static</span> <span class="k">const</span> <span class="kt">char</span> <span class="n">body</span><span class="p">[]</span> <span class="o">=</span> <span class="s">"hi from user</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span> <span class="c1">// 13 bytes</span>
 
-      printf(1, "httpd: close command received, exiting.\n");
-      exit();
-    } else {
-      // Normal reply
-      static const char hdr[] =
-        "HTTP/1.0 200 OK\r\n"
-        "Content-Length: 13\r\n"
-        "Content-Type: text/plain\r\n"
-        "\r\n";
-      static const char body[] = "hi from user\n"; // 13 bytes
+      <span class="n">net_send</span><span class="p">((</span><span class="kt">void</span><span class="o">*</span><span class="p">)</span><span class="n">hdr</span><span class="p">,</span>  <span class="k">sizeof</span><span class="p">(</span><span class="n">hdr</span><span class="p">)</span>  <span class="o">-</span> <span class="mi">1</span><span class="p">);</span>
+      <span class="n">net_send</span><span class="p">((</span><span class="kt">void</span><span class="o">*</span><span class="p">)</span><span class="n">body</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">body</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">);</span>
+      <span class="n">net_close</span><span class="p">();</span>
 
-      net_send((void*)hdr,  sizeof(hdr)  - 1);
-      net_send((void*)body, sizeof(body) - 1);
-      net_close();
+    <span class="p">}</span>
+  <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
 
-    }
-  }
-}
-```
+<p>This server returns a simple message when a GET request is sent, and shuts down when someones POSTs “close”.</p>
 
-This server returns a simple message when a GET request is sent, and shuts down when someones POSTs "close".
+<p><img src="/assets/posts/xv6-networking/final_test.png" alt="final test" /></p>
+<blockquote>
+  <p><em>On the left: qemu running xv6 with rust networking, on the right: linux host connecting to the server. The final <code class="language-plaintext highlighter-rouge">ls</code> output shows that sending a <code class="language-plaintext highlighter-rouge">close</code> in the post payload shuts down the server.</em></p>
+</blockquote>
 
-![final test](/assets/posts/xv6-networking/final_test.png)
-> *On the left: qemu running xv6 with rust networking, on the right: linux host connecting to the server. The final `ls` output shows that sending a `close` in the post payload shuts down the server.*
+<h1 id="code--patch">Code &amp; Patch</h1>
 
-# Code & Patch
+<p>The code is accessible at <a href="https://github.com/Ferryistaken/xv6-public">github.com/Ferryistaken/xv6-public</a>, and a full patch is pasted below.</p>
 
-The code is accessible at [github.com/Ferryistaken/xv6-public](https://github.com/Ferryistaken/xv6-public), and a full patch is pasted below.
+<p><a href="/assets/posts/xv6-networking/patch.diff">⤓ patch.diff</a></p>
 
-[⤓ patch.diff](/assets/posts/xv6-networking/patch.diff)
+<h3 id="thanks--acknowledgements">Thanks &amp; Acknowledgements</h3>
 
-### Thanks & Acknowledgements
+<p>Special thanks to my <em>CS3210: Design of Operating Systems</em> professor <a href="https://mikespecter.com/">Michael Specter</a>, <a href="https://xiayingp.gitbook.io/build_a_os">this</a> OS guide, and the <a href="https://github.com/smoltcp-rs/smoltcp">smoltcp</a> dev team.</p>
 
-Special thanks to my *CS3210: Design of Operating Systems* professor [Michael Specter](https://mikespecter.com/), [this](https://xiayingp.gitbook.io/build_a_os) OS guide, and the [smoltcp](https://github.com/smoltcp-rs/smoltcp) dev team.
+    </div>

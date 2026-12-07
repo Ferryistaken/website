@@ -5,50 +5,45 @@ date: 2020-11-25T16:59:13Z
 tags: [linux, os, hardware]
 description: Guide on how to fix the linux kernel error "probe failed with error -110"
 words: 339
+raw: true
 ---
-
-# How to fix "probe failed with error -110" during boot on linux
-
-## Specs
-```yaml
-Cpu: Ryzen 9 3900x
+<ul><li><a href="#how-to-fix-probe-failed-with-error-110-during-boot-on-linux">How to fix “probe failed with error -110” during boot on linux</a><ul><li><a href="#specs">Specs</a></li><li><a href="#the-error">The Error</a></li><li><a href="#what-causes-the-error">What causes the error</a></li><li><a href="#how-to-fix-the-error">How to fix the error</a><ul><li><a href="#thanks-to-ujbaber-and-this-reddit-post">Thanks to <a href="https://www.reddit.com/user/jbaber/">u/jbaber</a> and <a href="https://www.reddit.com/r/archlinux/comments/gn4lsx/wifi_not_working_iwlwifi_probe_of_000002000/">this reddit post</a></a></li></ul></li></ul></li></ul></li></ul>
+<h1 id="how-to-fix-probe-failed-with-error-110-during-boot-on-linux">How to fix “probe failed with error -110” during boot on linux</h1>
+<h2 id="specs">Specs</h2>
+<pre><code>Cpu: Ryzen 9 3900x
 Motherboard: Aorus x570 Master
 Gpu: MSI RTX 2080 S
 Ram: Corsair Vengeance Pro RGB 2x32Gb
 Linux Version: 5.9.10-zen1-1-zen
-```
-
-## The Error
-When you boot your kernel will throw this error:
-```shell_session
-iwlwifi: probe of <wifi card> failed with error -110
-```
-And your wifi card won't be recognized, this is not because of a driver error and is **almost impossible to troubleshoot**, this is because this error is caused by Windows.
-> Caused by dual booting Windows, no, it's not a joke
-
-## What causes the error
-This error is caused by Windows's `fast start` option, which basically hogs the wifi card and makes it so that the linux kernel cannot load the drivers for it.
-
-## How to fix the error
-To fix the error, simply turn off the `fast start` option in Windows, if this doesn't fix it, then it's a different error with the same error code.
-
-There are 2 ways to turn off the `fast start` option:
-1. Through Control Panel:  
-    • Open Control Panel  
-    • Choose `Power Options`  
-    • Select `Choose what the power buttons do`  
-    • Under `Shutdown Settings`, turn off the checkbox which says `Turn on fast startup`  
-    • Click `Save Settings`  
-2. Using the Command Prompt  
-    • Start command prompt as root  
-    • Type `powercfg -h off` and press Enter  
-
-The next time you reboot, the Linux kernel should be able to start the wifi card correctly.
-> After some updates Windows might turn fast start back on, just repeat this steps to turn it off again  
-
-<h4 style="text-align: center;">Thanks to <a href="https://www.reddit.com/user/jbaber/">u/jbaber</a> and <a href="https://www.reddit.com/r/archlinux/comments/gn4lsx/wifi_not_working_iwlwifi_probe_of_000002000/">this reddit post</a></h4>
-
-
-[jekyll-docs]: https://jekyllrb.com/docs/home
-[jekyll-gh]:   https://github.com/jekyll/jekyll
-[jekyll-talk]: https://talk.jekyllrb.com
+</code></pre>
+<h2 id="the-error">The Error</h2>
+<p>When you boot your kernel will throw this error:</p>
+<pre><code>iwlwifi: probe of &lt;wifi card&gt; failed with error -110
+</code></pre>
+<p>And your wifi card won’t be recognized, this is not because of a driver error and is <strong>almost impossible to troubleshoot</strong>, this is because this error is caused by Windows.</p>
+<blockquote>
+<p>Caused by dual booting Windows, no, it’s not a joke</p>
+</blockquote>
+<h2 id="what-causes-the-error">What causes the error</h2>
+<p>This error is caused by Windows’s <code>fast start</code> option, which basically hogs the wifi card and makes it so that the linux kernel cannot load the drivers for it.</p>
+<h2 id="how-to-fix-the-error">How to fix the error</h2>
+<p>To fix the error, simply turn off the <code>fast start</code> option in Windows, if this doesn’t fix it, then it’s a different error with the same error code.</p>
+<p>There are 2 ways to turn off the <code>fast start</code> option:</p>
+<ol>
+<li>Through Control Panel:<br>
+• Open Control Panel<br>
+• Choose <code>Power Options</code><br>
+• Select <code>Choose what the power buttons do</code><br>
+• Under <code>Shutdown Settings</code>, turn off the checkbox which says <code>Turn on fast startup</code><br>
+• Click <code>Save Settings</code>
+</li>
+<li>Using the Command Prompt<br>
+• Start command prompt as root<br>
+• Type <code>powercfg -h off</code> and press Enter
+</li>
+</ol>
+<p>The next time you reboot, the Linux kernel should be able to start the wifi card correctly.</p>
+<blockquote>
+<p>After some updates Windows might turn fast start back on, just repeat this steps to turn it off again</p>
+</blockquote>
+<h4 id="thanks-to-ujbaber-and-this-reddit-post" style="text-align: center;">Thanks to <a href="https://www.reddit.com/user/jbaber/">u/jbaber</a> and <a href="https://www.reddit.com/r/archlinux/comments/gn4lsx/wifi_not_working_iwlwifi_probe_of_000002000/">this reddit post</a></h4>

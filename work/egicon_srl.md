@@ -5,14 +5,11 @@ location: New York, NY - Modena, Italy
 role: Firmware Developer
 duration: June 2021 - July 2021
 logo: /assets/img/work_experiences/egicon.webp
+raw: true
 ---
-
-At **Egicon S.r.l.**, a company known for manufacturing high-performance "Plug & Play" electronic solutions, I was able to showcase my skills in **firmware development**.
-
-I was tasked with developing **bare-metal software** for **custom hardware**, facilitating seamless product testing and ensuring the project's longevity through the utilization of **industry-standard technology stacks** such as [ModBus](https://modbus.org/).
-
-A writeup of my project was written by a lead engineer at Egicon and is available [here](https://www.linkedin.com/pulse/usb-16-reed-relays-programmable-massimo-poletti/)
-
+<p>At <strong>Egicon S.r.l.</strong>, a company known for manufacturing high-performance “Plug &amp; Play” electronic solutions, I was able to showcase my skills in <strong>firmware development</strong>.</p>
+<p>I was tasked with developing <strong>bare-metal software</strong> for <strong>custom hardware</strong>, facilitating seamless product testing and ensuring the project’s longevity through the utilization of <strong>industry-standard technology stacks</strong> such as <a href="https://modbus.org/">ModBus</a>.</p>
+<p>A writeup of my project was written by a lead engineer at Egicon and is available <a href="https://www.linkedin.com/pulse/usb-16-reed-relays-programmable-massimo-poletti/">here</a></p>
 <style>
     .image-gallery {
         display: flex;
@@ -57,7 +54,6 @@ A writeup of my project was written by a lead engineer at Egicon and is availabl
         display: block;
     }
 </style>
-
 <div class="image-gallery">
 <div class="image-item"><a href="/assets/img/work_experiences/egicon-images/1624264339678.webp" title="1624264339678"><img src="/assets/img/work_experiences/egicon-images/1624264339678.webp" alt="1624264339678" title="1624264339678" /></a></div>
 <div class="image-item"><a href="/assets/img/work_experiences/egicon-images/1628229870218.webp" title="1628229870218"><img src="/assets/img/work_experiences/egicon-images/1628229870218.webp" alt="1628229870218" title="1628229870218" /></a></div>
@@ -65,4 +61,3 @@ A writeup of my project was written by a lead engineer at Egicon and is availabl
 <div class="image-item"><a href="/assets/img/work_experiences/egicon-images/datasheet.png" title="datasheet"><img src="/assets/img/work_experiences/egicon-images/datasheet.png" alt="datasheet" title="datasheet" /></a></div>
 <div class="image-item"><a href="/assets/img/work_experiences/egicon-images/maxresdefault.webp" title="maxresdefault"><img src="/assets/img/work_experiences/egicon-images/maxresdefault.webp" alt="maxresdefault" title="maxresdefault" /></a></div>
 </div>
-
