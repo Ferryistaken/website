@@ -1,0 +1,18 @@
+<span class="cursor"></span>
+<style>
+    .cursor {
+        display: inline-block;
+        width: 8px;
+        height: 1em;
+        background-color: #fef1eb;
+        vertical-align: text-bottom;
+        margin-left: 2px;
+        margin-right: 2px;
+        animation: blink-animation 1s steps(1) infinite;
+    }
+    @keyframes blink-animation {
+        50% {
+            background-color: transparent;
+        }
+    }
+</style>
