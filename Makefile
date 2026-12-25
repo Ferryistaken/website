@@ -12,10 +12,11 @@ all: $(OUT)/index.html
 ssg: $(SRC) md4c/md4c.h md4c/md4c-html.h md4c/entity.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(SRC)
 
-$(OUT)/index.html: ssg templates/*.html posts work mail pages assets
+$(OUT)/index.html: ssg templates/*.html posts work mail pages assets files
 	mkdir -p $(OUT)/.well-known
-	rm -rf $(OUT)/assets
+	rm -rf $(OUT)/assets $(OUT)/files
 	cp -a assets $(OUT)/assets
+	cp -a files $(OUT)/files
 	cp -a robots.txt favicon.ico browserconfig.xml $(OUT)/
 	cp -a well-known/brave-rewards-verification.txt $(OUT)/.well-known/
 	./ssg $(OUT)

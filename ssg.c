@@ -422,18 +422,165 @@ static void on_html(const MD_CHAR *text, MD_SIZE size, void *ud)
     bput((Buf *)ud, text, size);
 }
 
+/* md4c treats _ as emphasis and \| as an escaped pipe, which breaks $...$ math.
+ * Posts that opt in with class="math-block" get those spans held out of the parser. */
+typedef struct {
+    char *text;
+} MathHold;
+
+static int math_skip_region(const char *s, const char **end, const char *open, const char *close)
+{
+    size_t n = strlen(open);
+    if (strncmp(s, open, n) != 0)
+        return 0;
+    const char *q = strstr(s + n, close);
+    *end = q ? q + strlen(close) : s + strlen(s);
+    return 1;
+}
+
+static char *protect_math(const char *md, MathHold **holds, int *nhold)
+{
+    Buf out = {0};
+    MathHold *list = NULL;
+    int n = 0, cap = 0;
+    const char *s = md;
+    int fence = 0;
+    while (*s) {
+        if (!fence && (s == md || s[-1] == '\n') && strncmp(s, "```", 3) == 0) {
+            fence = 1;
+            bputs(&out, "```");
+            s += 3;
+            continue;
+        }
+        if (fence) {
+            if ((s == md || s[-1] == '\n') && strncmp(s, "```", 3) == 0)
+                fence = 0;
+            bputc(&out, *s++);
+            continue;
+        }
+        const char *skip_end = NULL;
+        if (math_skip_region(s, &skip_end, "<script", "</script>") ||
+            math_skip_region(s, &skip_end, "<style", "</style>")) {
+            bput(&out, s, (size_t)(skip_end - s));
+            s = skip_end;
+            continue;
+        }
+        if (*s == '`') {
+            const char *q = strchr(s + 1, '`');
+            if (q) {
+                bput(&out, s, (size_t)(q - s + 1));
+                s = q + 1;
+                continue;
+            }
+        }
+        if (s[0] == '$') {
+            int display = s[1] == '$';
+            const char *start = s;
+            const char *p = s + (display ? 2 : 1);
+            const char *close = NULL;
+            while (*p) {
+                if (!display && (*p == '\n' || *p == '$')) {
+                    if (*p == '$')
+                        close = p;
+                    break;
+                }
+                if (display && p[0] == '$' && p[1] == '$') {
+                    close = p;
+                    break;
+                }
+                p++;
+            }
+            if (close && close > start + (display ? 2 : 1)) {
+                size_t len = (size_t)((close + (display ? 2 : 1)) - start);
+                if (n == cap) {
+                    cap = cap ? cap * 2 : 16;
+                    list = realloc(list, (size_t)cap * sizeof *list);
+                    if (!list)
+                        die("out of memory");
+                }
+                list[n].text = xmalloc(len + 1);
+                memcpy(list[n].text, start, len);
+                list[n].text[len] = 0;
+                char ph[32];
+                snprintf(ph, sizeof ph, "@@MATHHOLD%d@@", n);
+                bputs(&out, ph);
+                n++;
+                s = close + (display ? 2 : 1);
+                continue;
+            }
+        }
+        bputc(&out, *s++);
+    }
+    *holds = list;
+    *nhold = n;
+    if (!out.d)
+        bputs(&out, "");
+    return out.d;
+}
+
+static void html_escape_put(Buf *b, const char *s)
+{
+    for (; *s; s++) {
+        if (*s == '&')
+            bputs(b, "&amp;");
+        else if (*s == '<')
+            bputs(b, "&lt;");
+        else if (*s == '>')
+            bputs(b, "&gt;");
+        else
+            bputc(b, *s);
+    }
+}
+
+static char *restore_math(const char *html, MathHold *holds, int nhold)
+{
+    Buf out = {0};
+    const char *s = html ? html : "";
+    while (*s) {
+        if (strncmp(s, "@@MATHHOLD", 10) == 0) {
+            char *end = NULL;
+            long idx = strtol(s + 10, &end, 10);
+            if (end && strncmp(end, "@@", 2) == 0 && idx >= 0 && idx < nhold) {
+                html_escape_put(&out, holds[idx].text);
+                s = end + 2;
+                continue;
+            }
+        }
+        bputc(&out, *s++);
+    }
+    if (!out.d)
+        bputs(&out, "");
+    return out.d;
+}
+
 /* Kramdown emits tight lists: no <p> wrapper inside an <li> that holds one paragraph. */
 static char *render_md(const char *md)
 {
     if (!md)
         md = "";
+    MathHold *holds = NULL;
+    int nhold = 0;
+    char *prepared = NULL;
+    const char *src = md;
+    if (strstr(md, "math-block")) {
+        prepared = protect_math(md, &holds, &nhold);
+        src = prepared;
+    }
     Buf b = {0};
     unsigned flags = MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_PERMISSIVEAUTOLINKS;
-    if (md_html(md, (MD_SIZE)strlen(md), on_html, &b, flags, 0) != 0)
+    if (md_html(src, (MD_SIZE)strlen(src), on_html, &b, flags, 0) != 0)
         die("markdown");
     if (!b.d)
         bputs(&b, "");
-    return b.d;
+    free(prepared);
+    if (!nhold)
+        return b.d;
+    char *restored = restore_math(b.d, holds, nhold);
+    free(b.d);
+    for (int i = 0; i < nhold; i++)
+        free(holds[i].text);
+    free(holds);
+    return restored;
 }
 
 static int word_count(const char *s)
