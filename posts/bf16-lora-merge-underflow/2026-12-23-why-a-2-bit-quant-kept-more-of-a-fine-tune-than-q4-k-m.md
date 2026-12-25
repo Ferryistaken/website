@@ -3,13 +3,13 @@ layout: post
 title: "Re: Qwen4-35B-A3B-Fable-5-Coding-Distilled"
 date: 2026-12-23T12:00:00Z
 tags: [ai]
-description: A weight-space audit and coding eval of the Fable-5 Qwen4 distill. The default Q4_K_M lost most of a light LoRA to a BF16 merge. The later 2-bit files kept it in F16.
-words: 1458
+description: Weight-space audit and coding eval of the Fable-5 Qwen4 distill. The default Q4_K_M lost most of its LoRA to a BF16 merge, while the later 2-bit GGUFs kept it in F16.
+words: 1147
 ---
 
-I spent a few days checking [`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF). HEAD is `bc7cb79215`. The repo has about 792,000 downloads. A [`@HuggingModels` post](https://x.com/HuggingModels/status/2131980690451517713) about it has 447,000 views and 5,500 bookmarks. Shipping a local coding model is cheap now. Checking one still takes the adapter, the merge script, and a weekend.
+I audited [`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF) at commit `bc7cb79215`. The repo has about 792,000 downloads, and a [`@HuggingModels` post](https://x.com/HuggingModels/status/2131980690451517713) about it has 447,000 views and 5,500 bookmarks.
 
-`banyohavlusu23` published both. `adapter_bf16.safetensors` and `merge_fable.py` are why this audit is possible. I am grateful for that. The rest of this post is the check.
+`banyohavlusu23` published both `adapter_bf16.safetensors` and `merge_fable.py`. Having the adapter and merge script public is what made this audit possible, and I am grateful for that.
 
 <style>
 html, body { overflow-x: hidden; }
@@ -109,20 +109,18 @@ html, body { overflow-x: hidden; }
     <span class="fig-dot">·</span>
     <button type="button" data-fig1="zoom" aria-pressed="false">Zoom to the 4% LoRA</button>
   </p>
-  <p class="fig-cap">35,000,000,000 parameters · 1,405,000,000 touched by LoRA · 71.5% snapped back to zero.<br>Drag the cloud to rotate it.</p>
+  <p class="fig-cap">35B base parameters, 1.405B updated by LoRA, 71.5% rounded back to base after .bfloat16(). Drag to rotate.</p>
 </figure>
 
 ## What was trained
 
-The base is [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) at revision `c93e56b887`. The adapter is rank 32, alpha 32, scale 1.0. It has 250 LoRA pairs. After the GGUF conversion, 220 tensors carry the update, about 1.405B parameters. Across those matrices, median `|W|` is 0.0136 and median `|ΔW|` is 1.71×10⁻⁵.
-
-That delta is small next to the weight. The interesting part is what happens when you add them and then store the sum in BF16.
+The base model is [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) at revision `c93e56b887`. The adapter is rank 32, alpha 32, scale 1.0, with 250 LoRA pairs. After GGUF conversion, it updates 220 tensors totaling 1.405B parameters. Across those matrices, median `|W|` is 0.0136 and median `|ΔW|` is 1.71×10⁻⁵.
 
 ## The BF16 merge
 
-BF16 stores 7 mantissa bits. At `|W| ≈ 0.0136`, half an ULP of the base weight sits above `|ΔW|` for 71.59% of entries. After `(W + ΔW)` is rounded to BF16, those entries stay equal to the original base weight. I measured 71.53%. The cast does not fail because BF16 cannot write `1e-5` by itself. It fails because the sum is rounded back onto the BF16 grid of `W`.
+BF16 has 7 mantissa bits. At `|W| ≈ 0.0136`, half an ULP of `W` exceeds `|ΔW|` for 71.59% of entries. When `(W + ΔW)` is cast to BF16, those entries round back onto `W` and disappear. I measured 71.53% unchanged across the adapter.
 
-I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median directional projection `<D, ΔW> / ||ΔW||²` after the BF16 cast is 0.6646. The minimum is 0.5043, on `layers.3.self_attn.k_proj`. On that matrix, 58.5% of the rounded update's squared norm sits outside the rank-32 LoRA input subspace. The merge did not just shrink the adapter. It also rotated what was left.
+Across 74 stratified matrices (11 layers, all 10 LoRA target types), median directional projection `<D, ΔW> / ||ΔW||²` after the BF16 cast is 0.6646. The lowest is 0.5043 on `layers.3.self_attn.k_proj`, where 78.47% of entries round back to `W` and 58.5% of the rounded update's squared norm falls outside the rank-32 LoRA input subspace. Rounding both attenuated the update and rotated it out of the adapter's subspace.
 
 <figure class="fig-break" id="FIG_002">
   <p class="fig-kicker">The mantissa teeth · 4,000 real (W, ΔW) samples</p>
@@ -133,7 +131,7 @@ I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median d
     <button type="button" data-fig2="f16" aria-pressed="false">F16 · 10-bit teeth (24.6% trapped)</button>
   </p>
   <p class="fig-cap" id="fig2-readout">Loading the 4,000-point sample.</p>
-  <p class="fig-cap">Each mark is a real |ΔW| from layers.3.self_attn.k_proj, divided by that weight’s own BF16 ULP. The vermilion band is the half-ULP capture interval. Marks inside it snap onto W. F16 teeth are eight times finer, so the same updates clear the ridge. Full-tensor zeroed fraction on this matrix is 78.47% in BF16.</p>
+  <p class="fig-cap">4,000 sampled |ΔW| values from layers.3.self_attn.k_proj, scaled by each weight’s local BF16 ULP. Values inside the red half-ULP band round back to W. Full-tensor zeroed fraction is 78.47% in BF16.</p>
 </figure>
 
 <figure class="fig-break" id="FIG_003">
@@ -146,86 +144,80 @@ I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median d
     <span class="fig-dot">·</span>
     <button type="button" data-fig3="f16" aria-pressed="false">F16</button>
   </p>
-  <p class="fig-cap">Every filament is one real output channel. Angle is atan2 of orthogonal leakage over in-subspace norm; length is the channel’s true update norm. F16 stays a tight charcoal beam: 6.0% of squared norm leaks outside the rank-32 plane. BF16 fans to 58.5%.</p>
+  <p class="fig-cap">All 512 output channels of layers.3.self_attn.k_proj. Angle is atan2(orthogonal norm, in-subspace norm); radius is total rounded norm divided by true update norm. Out-of-subspace squared norm is 6.0% in F16 and 58.5% in BF16.</p>
 </figure>
 
-The same FP32 sum stored as F16 keeps a median projection of 0.9969. F16 has more mantissa bits, and max `|W|` on these matrices is 3.44, well below 65,504.
+Storing the same FP32 sum in F16 keeps a median projection of 0.9969. F16 has 10 mantissa bits, and `max(|W|)` across these matrices is 3.44, well below F16's 65,504 limit.
 
-`merge_and_unload()` does the same kind of cast when the base weights are BF16. This is a default-tooling problem.
+`peft`'s `merge_and_unload()` performs the same BF16 cast when the base weights are in BF16.
 
 ## Two pipelines in one repo
 
-The seven GGUFs were not built the same way.
+The seven GGUFs in the repo came from two different merge pipelines.
 
-The December 8 files are `Q4_K_M`, `IQ4_XS`, and `Q3_K_M`. Their GGUF header says `general.name: Merged_Bf16`. Raw projection on a quantized tensor mixes two errors: the merge, and the quantizer. So I subtracted a matching quantization of the base, `W_shipped - Q(W)`, on `blk.3.attn_k`. After that subtraction, `Q4_K_M` is 0.484, `IQ4_XS` is 0.515, and `Q3_K_M` is 0.527. Exact BF16 round-to-nearest on the same matrix is 0.504. Those three files match the BF16 merge.
+The December 8 files (`Q4_K_M`, `IQ4_XS`, `Q3_K_M`) have `general.name: Merged_Bf16` in their GGUF header. Raw projection on a quantized tensor mixes merge error with quantization error, so I subtracted a matching quantization of the base, `W_shipped - Q(W)`, on `blk.3.attn_k`. Matched projection is 0.484 on `Q4_K_M`, 0.515 on `IQ4_XS`, and 0.527 on `Q3_K_M`, matching exact BF16 round-to-nearest at 0.504.
 
-The December 12–13 files are `Q8_0`, `Q6_K`, `IQ2_XS`, and `IQ2_XXS`. They were built on Unsloth backbones. All 220 LoRA tensors stayed in F16. Their projections sit at 0.988–1.002. That is why the 2-bit quants kept more of the fine-tune than the default 4-bit `Q4_K_M`.
+The December 12–13 files (`Q8_0`, `Q6_K`, `IQ2_XS`, `IQ2_XXS`) were built on Unsloth backbones with all 220 LoRA tensors stored in F16. Their matched projections are 0.988 to 1.002. That is why the 2-bit quants kept almost the full fine-tune while the default 4-bit `Q4_K_M` lost half of it.
 
-One timeline note. `merge_fable.py` was committed on December 21, and it uses the same `.bfloat16()` cast. I am not claiming that script produced the December 8 files. I am saying the December 8 tensors match that cast, and the later script repeats it.
+`merge_fable.py` was committed on December 21 and uses the same `.bfloat16()` cast. The December 8 tensors match that cast, and the December 21 script reproduces it.
 
 <figure class="fig-break" id="FIG_004">
   <p class="fig-kicker">The two pipelines and the 4-bit noise floor</p>
   <canvas id="fig4-plate" role="img" aria-label="Seven equal-height stipple columns for the shipped GGUFs, eroded where matched projection falls, above nested stipple circles whose areas follow 95 percent KLD, and LiveCodeBench v6 scores for the Q8_0 trio."></canvas>
-  <p class="fig-cap">Each column is one shipped GGUF. The kept fraction of the ink is that file’s matched projection on blk.3.attn_k. December 12–13 files stay solid. December 8 files are half eaten. Below the rule, the vermilion cloud is Q4_K_M noise at 0.1719, area 2.8 times the charcoal LoRA core at 0.0604. LiveCodeBench v6 on Q8_0: Base 75, Fixed FP32 74, Shipped Unsloth 60, out of 175.</p>
+  <p class="fig-cap">Top: matched projection on blk.3.attn_k across all seven shipped GGUFs. Bottom: 95% KLD area comparison (Q4_K_M noise 0.1719 vs. LoRA 0.0604) and Q8_0 LiveCodeBench v6 scores (Base 75, Fixed FP32 74, Shipped Unsloth 60, out of 175).</p>
 </figure>
 
 <p class="fig-cap" id="fig-error" hidden>The figure data did not load. The numbers in the text still stand.</p>
 <script src="/files/fable5_figures.js" defer></script>
 
-The usual objection is quantization noise. On the Q4_K tensors inside shipped `Q4_K_M`, `||W_gguf - W||_F` is 84× to 117× `||ΔW||_F`. That noise is large. After you subtract `Q(W)`, the remaining projection still matches BF16. A one-variable rebuild makes the same point from the other side.
+On the `Q4_K` tensors inside shipped `Q4_K_M`, quantization error `||W_gguf - W||_F` is 84× to 117× larger than `||ΔW||_F`. Subtracting `Q(W)` isolates the merge error, and a controlled rebuild confirms it.
 
 ## A fixed Q4_K_M
 
-I merged the adapter in FP32 and quantized with the same 911-tensor layout as shipped `Q4_K_M`. Call that file `Fixed Q4_K_M`. Raw projection comes back to 0.9935. Matched projection is 0.9974. The only intended change is the merge dtype.
+I merged the adapter in FP32 and quantized it with the same 911-tensor layout as shipped `Q4_K_M`, producing `Fixed Q4_K_M`. Raw projection rose to 0.9935 and matched projection to 0.9974.
 
 Stages 1–3 ran on one A100-80GB with `llama.cpp` `b73db588ec6e`.
 
-On 164 coding tasks, teacher-forced against `Shipped Q8_0`, `Fixed Q4_K_M` moves closer at each step I compared. 95% KLD goes 0.2398 → 0.1594 → 0.1557. Top-1 agreement goes 96.37% → 96.77% → 96.83%. The logits move toward the F16-merged 8-bit file.
+On 164 coding tasks teacher-forced against `Shipped Q8_0`, `Fixed Q4_K_M` moves monotonically closer across the sequence `Base Q4_K_M` → `Shipped Q4_K_M` → `Fixed Q4_K_M`. 95% KLD drops from 0.2398 to 0.1594 to 0.1557, and top-1 agreement rises from 96.37% to 96.77% to 96.83%.
 
-The evals also need a scale. 4-bit noise is larger than this LoRA. `Base Q4_K_M` vs `Base Q8_0` has 95% KLD 0.1719 and RMS `Δp` 9.56%. `Shipped Q8_0` vs `Base Q8_0` has 0.0604 and 5.04%. The quantizer moves the next-token distribution about 2–3× more than the adapter does.
+At 4-bit, quantization noise exceeds the LoRA update. `Base Q4_K_M` vs. `Base Q8_0` has 95% KLD 0.1719 and RMS `Δp` 9.56%. `Shipped Q8_0` vs. `Base Q8_0` has 0.0604 and 5.04%. The 4-bit quantizer perturbs the next-token distribution 2.8× more than the adapter does.
 
-So HumanEval does not separate the two 4-bit merges. Greedy, non-thinking, `Fixed Q4_K_M` scores 138 on HumanEval and 130 on HumanEval+. Shipped `Q4_K_M` scores 137 and 127. Those are tied within noise. Both trail `Base Q4_K_M` at 143 and 138, the same way `Shipped Q8_0` at 134 and 124 trails `Base Q8_0` at 145 and 139. On this LoRA, at this rank, HumanEval is the wrong place to look for the merge bug.
+Because quantization noise dominates at 4-bit, greedy non-thinking HumanEval does not separate the two merges. `Fixed Q4_K_M` scores 138 on HumanEval and 130 on HumanEval+; shipped `Q4_K_M` scores 137 and 127, a tie within noise. Both trail `Base Q4_K_M` (143 and 138), just as `Shipped Q8_0` (134 and 124) trails `Base Q8_0` (145 and 139).
 
 ## Thinking mode
 
-Stages 4–6 use `Q8_0` and greedy decoding.
+Stages 4–6 ran on `Q8_0` with greedy decoding and thinking enabled.
 
-HumanEval and HumanEval+, 82 even-ID tasks, `max_tokens=2048`:
+On the 82 even-ID HumanEval and HumanEval+ tasks (`max_tokens=2048`):
 
-- `Base Q8_0`: 81/82 (98.8%) and 77/82 (93.9%). It entered thinking on 80/82.
-- `Shipped Q8_0`: 76/82 (92.7%) and 72/82 (87.8%). It entered thinking on 58/82.
-- `Fixed FP32 Q8_0`, a clean `Base-Q8_0` plus the FP32-merged LoRA: 77/82 (93.9%) and 71/82 (86.6%). It entered thinking on 53/82.
+- `Base Q8_0`: 81/82 (98.8%) and 77/82 (93.9%), thinking on 80/82.
+- `Shipped Q8_0`: 76/82 (92.7%) and 72/82 (87.8%), thinking on 58/82.
+- `Fixed FP32 Q8_0` (clean `Base Q8_0` plus FP32-merged LoRA): 77/82 (93.9%) and 71/82 (86.6%), thinking on 53/82.
 
-LiveCodeBench v6, all 175 problems, `max_tokens=4096`:
+On all 175 LiveCodeBench v6 problems (`max_tokens=4096`):
 
-- `Base Q8_0`: 75/175 (42.9%). Easy 42/43, medium 25/52, hard 8/80. Truncated 99/175.
-- `Fixed FP32 Q8_0`: 74/175 (42.3%). Easy 42/43, medium 25/52, hard 7/80. Truncated 51/175. About 29% faster. Effectively tied with base, 11–12 on the paired disagreements.
-- `Shipped Q8_0`: 60/175 (34.3%). Easy 37/43, medium 19/52, hard 4/80. Truncated 59/175. It loses 18–4 to `Fixed FP32 Q8_0` and 21–6 to `Base Q8_0`.
+- `Base Q8_0`: 75/175 (42.9%): easy 42/43, medium 25/52, hard 8/80, truncated 99/175.
+- `Fixed FP32 Q8_0`: 74/175 (42.3%): easy 42/43, medium 25/52, hard 7/80, truncated 51/175, ~29% faster. Paired disagreements with base are 11–12, a tie.
+- `Shipped Q8_0`: 60/175 (34.3%): easy 37/43, medium 19/52, hard 4/80, truncated 59/175. It loses 18–4 to `Fixed FP32 Q8_0` and 21–6 to `Base Q8_0`.
 
-The LiveCodeBench gap is real. It is not the BF16 merge.
+The 8-point LiveCodeBench drop on `Shipped Q8_0` has a separate cause from the BF16 merge. `Shipped Q8_0` already kept its LoRA tensors in F16 at ~1.00 projection. Its drop comes from the Unsloth packaging: a different backbone, a `tokenizer.chat_template` that places `<think>` inside `{%- generation -%}`, and a mixed tensor layout (221 F16, 22 BF16, 333 `Q8_0` tensors vs. 553 `Q8_0` tensors in `Fixed FP32 Q8_0`).
 
-`Shipped Q8_0` already kept its LoRA tensors in F16, at about 1.00. The 8-point drop against `Fixed FP32 Q8_0` comes from the other differences in the shipped Unsloth GGUF: the Unsloth backbone, a `tokenizer.chat_template` that puts `<think>` inside `{%- generation -%}`, and a different tensor-type layout. The shipped file has F16: 221, BF16: 22, Q8_0: 333. The clean `Q8_0` I built has Q8_0: 553.
-
-If you only read the weight audit, you would think the December 12–13 files were fine. On LiveCodeBench, shipped `Q8_0` is not fine. Those are two different bugs.
-
-## What I would change
+## What to change
 
 For the merge:
 
-1. Quantize from the FP32 sum. Do not store BF16 first.
-2. If you keep a dense merged checkpoint, use F16 when `max(|W|)` is safely below 65,504.
-3. If the file has to be BF16, use stochastic rounding.
+1. Quantize directly from the FP32 sum without casting to BF16 first.
+2. If you write a dense merged checkpoint, store it in F16 whenever `max(|W|)` is well below 65,504.
+3. If the checkpoint must be BF16, use stochastic rounding.
 
-This has come up before. [huggingface/peft#1388](https://github.com/huggingface/peft/issues/1388) and [#2502](https://github.com/huggingface/peft/issues/2502) both show `merge_and_unload()` changing a BF16 model. [AI-Hypercomputer/maxdiffusion#513](https://github.com/AI-Hypercomputer/maxdiffusion/pull/513) measured about half a LoRA delta lost to BF16 round-to-nearest. [unslothai/unsloth#21931](https://github.com/unslothai/unsloth/issues/21931) added optional stochastic rounding for the same reason.
+Prior reports hit the same rounding loss: [huggingface/peft#1388](https://github.com/huggingface/peft/issues/1388) and [#2502](https://github.com/huggingface/peft/issues/2502) on `merge_and_unload()`, [AI-Hypercomputer/maxdiffusion#513](https://github.com/AI-Hypercomputer/maxdiffusion/pull/513) measuring ~50% LoRA loss in BF16 round-to-nearest, and [unslothai/unsloth#21931](https://github.com/unslothai/unsloth/issues/21931) adding optional stochastic rounding.
 
-For this repo, I would also keep the chat template and the tensor-type layout fixed when comparing a fine-tune to its base. Otherwise LiveCodeBench is measuring the packaging.
+When comparing a fine-tune to its base, keep the chat template and tensor-type layout identical so the benchmark measures the weights rather than the packaging.
 
 ## The script
 
-The weight checks use HTTP range requests against the public GGUFs and the base shards. You do not need to download every quant to repeat them. The script is [`lora_merge_audit.py`](/files/lora_merge_audit.py):
+The weight audit uses HTTP range requests against the public GGUFs and base shards, so you can reproduce it without downloading full models. Download [`lora_merge_audit.py`](/files/lora_merge_audit.py):
 
 ```bash
 curl -O https://alessandroferrari.live/files/lora_merge_audit.py
 ```
-
-`banyohavlusu23` shipped the adapter and the merge script. That is the part that made a public check possible. The download count moved faster than the check. That is the part I wanted to write down.
