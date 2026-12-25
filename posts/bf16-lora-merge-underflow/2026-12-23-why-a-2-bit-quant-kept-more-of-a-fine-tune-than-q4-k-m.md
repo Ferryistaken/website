@@ -86,16 +86,16 @@ html, body { overflow-x: hidden; }
 }
 #fig1-cloud{ height: 520px; cursor: grab; touch-action: pan-y; }
 #fig1-cloud:active{ cursor: grabbing; }
-#fig2-cloud{ height: 460px; }
-#fig3-cloud{ height: 480px; }
-#fig4-plate{ height: 540px; }
+#fig2-cloud{ height: 440px; }
+#fig3-cloud{ height: 460px; }
+#fig4-plate{ height: 620px; }
 @media (max-width: 640px){
   .fig-break{ width: min(92vw, 840px); }
   .fig-tabs{ font-size: 13px; }
   #fig1-cloud{ height: 380px; }
-  #fig2-cloud{ height: 340px; }
-  #fig3-cloud{ height: 380px; }
-  #fig4-plate{ height: 620px; }
+  #fig2-cloud{ height: 380px; }
+  #fig3-cloud{ height: 400px; }
+  #fig4-plate{ height: 760px; }
 }
 </style>
 
@@ -125,28 +125,28 @@ BF16 stores 7 mantissa bits. At `|W| ≈ 0.0136`, half an ULP of the base weight
 I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median directional projection `<D, ΔW> / ||ΔW||²` after the BF16 cast is 0.6646. The minimum is 0.5043, on `layers.3.self_attn.k_proj`. On that matrix, 58.5% of the rounded update's squared norm sits outside the rank-32 LoRA input subspace. The merge did not just shrink the adapter. It also rotated what was left.
 
 <figure class="fig-break" id="FIG_002">
-  <p class="fig-kicker">The staircase canyon · 4,000 real (W, ΔW) points</p>
-  <canvas id="fig2-cloud" role="img" aria-label="Four thousand real log-weight and log-delta points from layers.3.self_attn.k_proj on white paper. Surviving points are charcoal. Points trapped below the half-ULP staircase are vermilion."></canvas>
+  <p class="fig-kicker">The mantissa teeth · 4,000 real (W, ΔW) samples</p>
+  <canvas id="fig2-cloud" role="img" aria-label="A floating-point rounding grid around a base weight W. Four thousand real LoRA updates from layers.3.self_attn.k_proj rain onto the teeth, each measured in that weight’s own ULP. Samples inside the half-ULP capture band snap onto W."></canvas>
   <p class="fig-tabs">
-    <button type="button" data-fig2="bf16" aria-pressed="false">BF16 (7-bit mantissa · 78.3% zeroed)</button>
+    <button type="button" data-fig2="bf16" aria-pressed="true">BF16 · 7-bit teeth (78.3% trapped)</button>
     <span class="fig-dot">·</span>
-    <button type="button" data-fig2="f16" aria-pressed="true">F16 (10-bit mantissa · 24.6% zeroed)</button>
+    <button type="button" data-fig2="f16" aria-pressed="false">F16 · 10-bit teeth (24.6% trapped)</button>
   </p>
   <p class="fig-cap" id="fig2-readout">Loading the 4,000-point sample.</p>
-  <p class="fig-cap">Each mark is a real (log10|W|, log10|ΔW|) pair from layers.3.self_attn.k_proj. The red staircase is half an ULP. Marks below it round away. Full-tensor zeroed fraction on this matrix is 78.47% in BF16.</p>
+  <p class="fig-cap">Each mark is a real |ΔW| from layers.3.self_attn.k_proj, divided by that weight’s own BF16 ULP. The vermilion band is the half-ULP capture interval. Marks inside it snap onto W. F16 teeth are eight times finer, so the same updates clear the ridge. Full-tensor zeroed fraction on this matrix is 78.47% in BF16.</p>
 </figure>
 
 <figure class="fig-break" id="FIG_003">
-  <p class="fig-kicker">The subspace halo · 512 real output channels</p>
-  <canvas id="fig3-cloud" role="img" aria-label="All 512 output channels of layers.3.self_attn.k_proj. F16 sits as a charcoal cluster near the ideal rank-32 LoRA. BF16 is a vermilion arc flung away from that plane."></canvas>
+  <p class="fig-kicker">512 rotated filaments · real output channels</p>
+  <canvas id="fig3-cloud" role="img" aria-label="All 512 output channels of layers.3.self_attn.k_proj drawn as hairline filaments from one anchor. F16 is a charcoal beam along the ideal rank-32 axis. BF16 fans upward into a vermilion arc."></canvas>
   <p class="fig-tabs">
-    <button type="button" data-fig3="all" aria-pressed="false">Both</button>
+    <button type="button" data-fig3="all" aria-pressed="true">Both</button>
     <span class="fig-dot">·</span>
     <button type="button" data-fig3="bf16" aria-pressed="false">BF16</button>
     <span class="fig-dot">·</span>
-    <button type="button" data-fig3="f16" aria-pressed="true">F16</button>
+    <button type="button" data-fig3="f16" aria-pressed="false">F16</button>
   </p>
-  <p class="fig-cap">Every mark is one real output channel. Coordinates are in-subspace norm and orthogonal-leakage norm, each divided by the true update norm. F16 stays near (1, 0): 6.0% of squared norm leaks outside the rank-32 input subspace. BF16 leaks 58.5%.</p>
+  <p class="fig-cap">Every filament is one real output channel. Angle is atan2 of orthogonal leakage over in-subspace norm; length is the channel’s true update norm. F16 stays a tight charcoal beam: 6.0% of squared norm leaks outside the rank-32 plane. BF16 fans to 58.5%.</p>
 </figure>
 
 The same FP32 sum stored as F16 keeps a median projection of 0.9969. F16 has more mantissa bits, and max `|W|` on these matrices is 3.44, well below 65,504.
@@ -165,8 +165,8 @@ One timeline note. `merge_fable.py` was committed on December 21, and it uses th
 
 <figure class="fig-break" id="FIG_004">
   <p class="fig-kicker">The two pipelines and the 4-bit noise floor</p>
-  <canvas id="fig4-plate" role="img" aria-label="Seven GGUF matched-projection stems, Q4_K_M noise versus the LoRA, and LiveCodeBench v6 scores for the Q8_0 trio."></canvas>
-  <p class="fig-cap">December 12–13 F16-LoRA files sit near 1.00 in charcoal. December 8 BF16 files drop to about 0.50 in vermilion. Below the rule: Q4_K_M quantization noise is 0.1719, 2.8 times the LoRA’s 0.0604. LiveCodeBench v6 on Q8_0: Base 75/175, Fixed FP32 74/175, Shipped Unsloth 60/175.</p>
+  <canvas id="fig4-plate" role="img" aria-label="Seven equal-height stipple columns for the shipped GGUFs, eroded where matched projection falls, above nested stipple circles whose areas follow 95 percent KLD, and LiveCodeBench v6 scores for the Q8_0 trio."></canvas>
+  <p class="fig-cap">Each column is one shipped GGUF. The kept fraction of the ink is that file’s matched projection on blk.3.attn_k. December 12–13 files stay solid. December 8 files are half eaten. Below the rule, the vermilion cloud is Q4_K_M noise at 0.1719, area 2.8 times the charcoal LoRA core at 0.0604. LiveCodeBench v6 on Q8_0: Base 75, Fixed FP32 74, Shipped Unsloth 60, out of 175.</p>
 </figure>
 
 <p class="fig-cap" id="fig-error" hidden>The figure data did not load. The numbers in the text still stand.</p>

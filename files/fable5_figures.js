@@ -1,6 +1,7 @@
 /* Four borderless figures for the Fable-5 audit.
    Palette and type match alessandroferrari.live.
-   Data: /files/fable5_viz_data.json */
+   Data: /files/fable5_viz_data.json
+   Only FIG_001 is scroll-driven, locked 1:1 to viewport progress. */
 (function () {
   var INK = "#202423";
   var RED = "#d01212";
@@ -77,33 +78,32 @@
   function ease(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
   function span(p, a, b) { return ease((p - a) / (b - a)); }
 
-  function ulpHalfLog(logw, mantBits) {
-    var w = Math.pow(10, logw);
-    if (!(w > 0)) return -12;
+  function ulpOf(w, mantBits) {
+    if (!(w > 0)) return 0;
     var e = Math.floor(Math.log2(w));
-    return Math.log10(Math.pow(2, e - mantBits - 1));
+    return Math.pow(2, e - mantBits);
   }
 
   function rawProgress(rect, vh) {
-    /* 0 as the plate enters the reading band; 1 once it sits in view. */
     var start = vh * 0.78;
     var end = vh * 0.10;
     return clamp((start - rect.top) / (start - end), 0, 1);
   }
 
-  var scroll = {
-    fig1: { raw: 0, p: 0, manual: false },
-    fig2: { raw: 0, p: 0, manual: false },
-    fig3: { raw: 0, p: 0, manual: false },
-    fig4: { raw: 0, p: 0, manual: false }
-  };
+  var fig1scroll = { raw: 0, p: 0, manual: false };
+  var vizData = null;
+  var fig2mant = 7;
+  var fig3filter = "all";
+  var fig2DrawnKey = "";
+  var fig3DrawnKey = "";
+  var fig4DrawnKey = "";
 
   /* ---------- FIG_001: 3D ink cloud ---------- */
   var cloud = null;
   var fig1 = {
     yaw: 0.55,
     pitch: 0.28,
-    vyaw: 0.0024,
+    vyaw: 0,
     vpitch: 0,
     dragging: false,
     lastX: 0,
@@ -112,9 +112,7 @@
     startY: 0,
     axis: null,
     shatter: 0,
-    shatterTo: 0,
     zoom: 0,
-    zoomTo: 0,
     mode: "intact"
   };
 
@@ -189,7 +187,7 @@
     var scale = Math.min(w, h) * lerp(0.46, 0.78, zoom);
     var persp = lerp(2.55, 1.85, zoom);
     var shatter = fig1.shatter;
-    var yaw = fig1.yaw + scroll.fig1.p * 0.42;
+    var yaw = fig1.yaw + fig1scroll.p * 0.42;
     var projected = [];
     var i, p, q, px, py, pz, depth, alpha, rad;
 
@@ -243,6 +241,14 @@
     }
   }
 
+  function syncFig1Tabs() {
+    document.querySelectorAll("[data-fig1]").forEach(function (b) {
+      var key = b.getAttribute("data-fig1");
+      var on = key === "zoom" ? fig1.zoom > 0.5 : key === fig1.mode;
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
   function bindFig1() {
     var canvas = $("fig1-cloud");
     if (!canvas) return;
@@ -278,6 +284,7 @@
       fig1.vpitch = dy * 0.004;
       fig1.lastX = e.clientX;
       fig1.lastY = e.clientY;
+      drawFig1();
     });
     function endDrag() {
       fig1.dragging = false;
@@ -289,33 +296,50 @@
     document.querySelectorAll("[data-fig1]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var next = btn.getAttribute("data-fig1");
-        if (scroll.fig1.manual && btn.getAttribute("aria-pressed") === "true" && next !== "zoom") {
-          scroll.fig1.manual = false;
+        if (fig1scroll.manual && btn.getAttribute("aria-pressed") === "true" && next !== "zoom") {
+          fig1scroll.manual = false;
+          applyFig1FromScroll();
+          drawFig1();
           return;
         }
-        scroll.fig1.manual = true;
+        fig1scroll.manual = true;
         if (next === "zoom") {
-          fig1.zoomTo = fig1.zoomTo > 0.5 ? 0 : 1;
+          fig1.zoom = fig1.zoom > 0.5 ? 0 : 1;
         } else {
           fig1.mode = next;
-          fig1.shatterTo = next === "bf16" ? 1 : 0;
+          fig1.shatter = next === "bf16" ? 1 : 0;
         }
         syncFig1Tabs();
+        drawFig1();
       });
     });
   }
 
-  function syncFig1Tabs() {
-    document.querySelectorAll("[data-fig1]").forEach(function (b) {
-      var key = b.getAttribute("data-fig1");
-      var on = key === "zoom" ? fig1.zoomTo > 0.5 : key === fig1.mode;
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
+  function applyFig1FromScroll() {
+    var p1 = fig1scroll.p;
+    if (!fig1scroll.manual) {
+      fig1.shatter = p1 <= 0.22 ? 0 : (p1 >= 0.72 ? 1 : span(p1, 0.22, 0.72));
+      fig1.mode = fig1.shatter > 0.5 ? "bf16" : "intact";
+      syncFig1Tabs();
+    }
+    var el = $("FIG_001");
+    if (el) {
+      el.setAttribute("data-scroll-p", fig1scroll.p.toFixed(3));
+      el.setAttribute("data-scroll-manual", fig1scroll.manual ? "1" : "0");
+    }
   }
 
-  /* ---------- FIG_002: staircase canyon ---------- */
-  var fig2 = { mant: 10, mantTo: 10 };
+  function sampleFig1() {
+    var el = $("FIG_001");
+    if (!el) return;
+    var vh = window.innerHeight || 1;
+    var rect = el.getBoundingClientRect();
+    fig1scroll.raw = reduceMotion ? 1 : rawProgress(rect, vh);
+    fig1scroll.p = fig1scroll.raw;
+    applyFig1FromScroll();
+  }
 
+  /* ---------- FIG_002: mantissa teeth ---------- */
   function drawFig2(data) {
     var canvas = $("fig2-cloud");
     if (!canvas || !data) return;
@@ -323,174 +347,168 @@
     var ctx = a.ctx, w = a.w, h = a.h;
     var mobile = w < 520;
     var pts = data.deadzone_points_log10;
+    var mant = fig2mant;
     var left = mobile ? 36 : 52;
-    var right = w - (mobile ? 10 : 18);
-    var top = mobile ? 28 : 34;
-    var bot = h - (mobile ? 36 : 40);
-    var xmin = -5.05, xmax = -0.22, ymin = -8.05, ymax = -3.85;
-    function X(v) { return left + (v - xmin) / (xmax - xmin) * (right - left); }
-    function Y(v) { return bot - (v - ymin) / (ymax - ymin) * (bot - top); }
+    var right = w - (mobile ? 16 : 24);
+    var lineY = h - (mobile ? 52 : 58);
+    var mountTop = mobile ? 28 : 34;
+    var umin = -1.25;
+    var umax = 3.35;
+    function X(u) { return left + (u - umin) / (umax - umin) * (right - left); }
 
-    hair(ctx, left, bot, right, bot, RULE);
-    hair(ctx, left, top, left, bot, RULE);
+    var half = mant === 10 ? 0.5 / 8 : 0.5;
+    var step = mant === 10 ? 0.125 : 1;
+    var trapped = 0;
+    var i, p, ww, dw, u, surv;
 
-    var ticksX = mobile ? [-4, -3, -2, -1] : [-5, -4, -3, -2, -1];
-    ticksX.forEach(function (t) {
-      hair(ctx, X(t), bot, X(t), bot + 4, RULE);
-      fira(ctx, String(t), X(t), bot + 14, ink(0.42), "center", 11);
-    });
-    [-8, -7, -6, -5, -4].forEach(function (t) {
-      hair(ctx, left - 4, Y(t), left, Y(t), RULE);
-      fira(ctx, String(t), left - 7, Y(t), ink(0.42), "right", 11);
-    });
-    inter(ctx, "log10 |W|", (left + right) / 2, h - 10, ink(0.5), "center", 12, 200);
-    ctx.save();
-    ctx.translate(mobile ? 11 : 14, (top + bot) / 2);
-    ctx.rotate(-Math.PI / 2);
-    inter(ctx, "log10 |ΔW|", 0, 0, ink(0.5), "center", 12, 200);
-    ctx.restore();
+    ctx.fillStyle = red(0.07);
+    ctx.fillRect(X(-half), mountTop, X(half) - X(-half), lineY - mountTop);
 
-    var mant = fig2.mant;
-    ctx.beginPath();
-    var started = false;
-    var k, lx, ly;
-    for (k = 0; k <= 480; k++) {
-      lx = xmin + (xmax - xmin) * k / 480;
-      ly = ulpHalfLog(lx, mant);
-      if (ly < ymin - 0.05 || ly > ymax + 0.05) { started = false; continue; }
-      if (!started) { ctx.moveTo(X(lx), Y(clamp(ly, ymin, ymax))); started = true; }
-      else ctx.lineTo(X(lx), Y(clamp(ly, ymin, ymax)));
+    var tick = Math.ceil(umin / step) * step;
+    for (; tick <= umax + 1e-9; tick += step) {
+      var tx = X(tick);
+      var major = Math.abs(tick / (mant === 10 ? 1 : 1) - Math.round(tick)) < 1e-6;
+      hair(ctx, tx, lineY - (major ? 16 : 8), tx, lineY + (major ? 10 : 5), major ? ink(0.55) : ink(0.22), major ? 1.15 : 0.8);
     }
-    ctx.strokeStyle = RED;
-    ctx.lineWidth = 1.15;
-    ctx.stroke();
+    hair(ctx, left, lineY, right, lineY, ink(0.7), 1.15);
+    hair(ctx, X(-half), mountTop, X(-half), lineY, red(0.45), 1);
+    hair(ctx, X(half), mountTop, X(half), lineY, red(0.45), 1);
 
-    var zeroed = 0;
-    var i, p, surv, px, py, settled;
-    settled = Math.abs(fig2.mant - fig2.mantTo) < 0.02;
+    var rain = [];
     for (i = 0; i < pts.length; i++) {
       p = pts[i];
-      if (settled) surv = fig2.mantTo >= 9.5 ? p[3] : p[2];
-      else surv = p[1] >= ulpHalfLog(p[0], fig2.mant);
-      if (!surv) zeroed++;
-      px = X(p[0]);
-      py = Y(p[1]);
-      ctx.beginPath();
-      ctx.fillStyle = surv ? ink(0.62) : red(0.26);
-      ctx.arc(px, py, surv ? 1.35 : 1.2, 0, Math.PI * 2);
-      ctx.fill();
+      ww = Math.pow(10, p[0]);
+      dw = Math.pow(10, p[1]);
+      u = dw / ulpOf(ww, 7);
+      surv = mant === 10 ? p[3] : p[2];
+      if (!surv) trapped++;
+      rain.push({ u: u, surv: surv, i: i });
     }
 
-    var zeroY = bot - 12;
+    var base = lineY - 12;
+    var peak = mountTop + 16;
+    var maxRise = Math.max(24, base - peak);
+    var binW = mobile ? 2.2 : 2.6;
+    var bins = {};
+    rain.forEach(function (pt) {
+      var land = clamp(pt.u, 0, umax - 0.02);
+      var bin = Math.round(X(land) / binW);
+      bins[bin] = (bins[bin] || 0) + 1;
+    });
+    var maxCount = 1;
+    Object.keys(bins).forEach(function (k) {
+      if (bins[k] > maxCount) maxCount = bins[k];
+    });
+    var seen = {};
+    rain.forEach(function (pt) {
+      var overflow = pt.u > umax - 0.02;
+      var land = overflow ? umax - 0.03 : clamp(pt.u, 0, umax - 0.02);
+      var px = X(land);
+      var bin = Math.round(px / binW);
+      seen[bin] = (seen[bin] || 0) + 1;
+      var col = bins[bin] || 1;
+      var rise = overflow ? 3 + (pt.i % 5) * 1.4 : (seen[bin] / col) * (col / maxCount) * maxRise;
+      var py = base - rise;
+      ctx.beginPath();
+      ctx.fillStyle = pt.surv ? ink(0.50) : red(0.38);
+      ctx.arc(px + ((pt.i % 3) - 1) * 0.4, py, overflow ? 0.9 : 1.05, 0, Math.PI * 2);
+      ctx.fill();
+      if (!pt.surv) {
+        ctx.beginPath();
+        ctx.fillStyle = red(0.62);
+        ctx.arc(X(((pt.i % 13) - 6) * 0.004), lineY, 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.fillStyle = ink(0.72);
+        ctx.arc(X(clamp(pt.u, 0.02, umax - 0.03)), lineY, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    fira(ctx, "W−ULP", X(-1), lineY + 22, ink(0.45), "center", mobile ? 9 : 11);
+    fira(ctx, "W", X(0), lineY + 22, INK, "center", mobile ? 10 : 12);
+    fira(ctx, "W+ULP", X(1), lineY + 22, ink(0.45), "center", mobile ? 9 : 11);
     if (!mobile) {
-      inter(ctx, "half-ULP staircase", right - 2, clamp(Y(ulpHalfLog(-0.85, mant)) - 16, top + 12, bot - 20), RED, "right", 13, 400);
-      inter(ctx, "survived the cast", X(-4.85), Y(-4.02), ink(0.7), "left", 13, 200);
-      inter(ctx, "snapped back to zero", X(-4.85), zeroY, red(0.85), "left", 13, 200);
-    } else {
-      inter(ctx, "survived", X(-4.9), Y(-4.05), ink(0.7), "left", 12, 200);
+      fira(ctx, "W+2·ULP", X(2), lineY + 22, ink(0.4), "center", 11);
+      fira(ctx, "W+3·ULP", X(3), lineY + 22, ink(0.4), "center", 11);
+    }
+    inter(ctx, mant === 10 ? "½ ULP F16" : "½ ULP BF16", X(half) + 6, mountTop + 12, RED, "left", mobile ? 11 : 12, 400);
+    inter(ctx, "snapped onto W", X(0), mountTop + (mobile ? 28 : 32), red(0.85), "center", mobile ? 11 : 13, 200);
+    if (!mobile) {
+      inter(ctx, "cleared the ridge", X(2.4), mountTop + 18, ink(0.62), "left", 13, 200);
     }
 
     var readout = $("fig2-readout");
     if (readout) {
-      var pct = (100 * zeroed / pts.length).toFixed(1);
-      readout.textContent = (fig2.mant >= 8.5 ? "F16" : "BF16") +
-        " · " + pct + "% of the 4,000-point sample sits below the staircase";
+      var pct = (100 * trapped / pts.length).toFixed(1);
+      readout.textContent = (mant === 10 ? "F16" : "BF16") +
+        " · " + pct + "% of the 4,000-point sample snaps onto W";
     }
   }
 
-  /* ---------- FIG_003: subspace halo ---------- */
-  var fig3filter = "f16";
-  var fig3morph = 0;
-
+  /* ---------- FIG_003: 512 rotated filaments ---------- */
   function drawFig3(data) {
     var canvas = $("fig3-cloud");
     if (!canvas || !data) return;
     var a = fit(canvas);
     var ctx = a.ctx, w = a.w, h = a.h;
     var mobile = w < 520;
-    var left = mobile ? 28 : 46;
-    var right = w - (mobile ? 12 : 22);
-    var top = mobile ? 26 : 32;
-    var bot = h - (mobile ? 34 : 38);
-    var xmin = 0.12, xmax = 1.18, ymin = -0.06, ymax = 0.82;
-    function X(v) { return left + (v - xmin) / (xmax - xmin) * (right - left); }
-    function Y(v) { return bot - (v - ymin) / (ymax - ymin) * (bot - top); }
-
-    var ox = X(1), oy = Y(0);
-    var sx = (right - left) / (xmax - xmin);
-    var sy = (bot - top) / (ymax - ymin);
-    [0.15, 0.30, 0.45, 0.60].forEach(function (rad) {
-      ctx.strokeStyle = RULE;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.ellipse(ox, oy, rad * sx, rad * sy, 0, Math.PI, Math.PI * 1.5);
-      ctx.stroke();
-    });
-    hair(ctx, ox - 11, oy, ox + 11, oy, ink(0.55));
-    hair(ctx, ox, oy - 11, ox, oy + 11, ink(0.55));
-    inter(ctx, "ideal rank-32 LoRA", ox - 10, oy + (mobile ? 18 : 22), ink(0.62), "right", mobile ? 11 : 13, 200);
-
     var rows = data.subspace_rows_normalized;
-    var i, x, y, t, showF16, showBF16, morphing;
-    morphing = !scroll.fig3.manual;
-    showF16 = fig3filter !== "bf16" || morphing;
-    showBF16 = fig3filter !== "f16" || (morphing && fig3morph > 0.02);
+    var ax = mobile ? 28 : 46;
+    var ay = h - (mobile ? 42 : 52);
+    var maxR = Math.min(w - ax - (mobile ? 18 : 36), ay - (mobile ? 28 : 36));
+    var scale = maxR / 1.08;
 
-    if (showF16) {
-      for (i = 0; i < rows.f16.length; i++) {
-        ctx.beginPath();
-        ctx.fillStyle = ink(morphing ? 0.55 : 0.72);
-        ctx.arc(X(rows.f16[i][0]), Y(rows.f16[i][1]), mobile ? 2.0 : 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    ctx.strokeStyle = RULE;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(ax, ay, scale, -Math.PI / 2, 0.08);
+    ctx.stroke();
+    hair(ctx, ax, ay, ax + scale + 8, ay, ink(0.45), 1);
+    hair(ctx, ax, ay, ax, ay - scale - 6, RULE, 1);
+    fira(ctx, "1.0", ax + scale + 4, ay - 12, ink(0.4), "left", 11);
+    inter(ctx, "0° ideal rank-32", ax + 10, ay + (mobile ? 16 : 18), ink(0.62), "left", mobile ? 11 : 13, 200);
+
+    function filament(row, color, dot) {
+      var x = row[0], y = row[1];
+      var r = Math.hypot(x, y);
+      var th = Math.atan2(y, x);
+      var px = ax + Math.cos(th) * r * scale;
+      var py = ay - Math.sin(th) * r * scale;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.fillStyle = dot;
+      ctx.arc(px, py, mobile ? 1.35 : 1.55, 0, Math.PI * 2);
+      ctx.fill();
     }
-    if (showBF16) {
-      t = morphing ? fig3morph : 1;
+
+    var i;
+    if (fig3filter !== "f16") {
       for (i = 0; i < rows.bf16.length; i++) {
-        x = lerp(rows.f16[i][0], rows.bf16[i][0], t);
-        y = lerp(rows.f16[i][1], rows.bf16[i][1], t);
-        ctx.beginPath();
-        ctx.fillStyle = t < 0.2 ? ink(0.72) : red(0.28 + 0.40 * t);
-        ctx.arc(X(x), Y(y), mobile ? 2.1 : 2.5, 0, Math.PI * 2);
-        ctx.fill();
+        filament(rows.bf16[i], red(0.20), red(0.78));
+      }
+    }
+    if (fig3filter !== "bf16") {
+      for (i = 0; i < rows.f16.length; i++) {
+        filament(rows.f16[i], ink(0.22), ink(0.82));
       }
     }
 
-    function centroid(list) {
-      var cx = 0, cy = 0, n;
-      for (n = 0; n < list.length; n++) { cx += list[n][0]; cy += list[n][1]; }
-      return { x: cx / list.length, y: cy / list.length };
+    if (fig3filter !== "f16") {
+      inter(ctx, mobile ? "BF16 · 58.5% outside" : "BF16 · 58.5% of squared norm outside the plane", ax + 8, mobile ? 18 : 22, RED, "left", mobile ? 12 : 13, 400);
     }
-    var cB = centroid(rows.bf16);
-    var cF = centroid(rows.f16);
-
-    if (showBF16 && (!morphing || fig3morph > 0.35)) {
-      var bx = X(lerp(cF.x, cB.x, morphing ? fig3morph : 1));
-      var by = Y(lerp(cF.y, cB.y, morphing ? fig3morph : 1));
-      var lx = mobile ? 10 : 18;
-      var ly = mobile ? 18 : 22;
-      hair(ctx, lx + (mobile ? 78 : 118), ly + 4, bx - 8, by - 6, red(0.45));
-      inter(ctx, mobile ? "BF16 · 58.5% outside" : "BF16 · 58.5% of squared norm outside the plane", lx, ly, RED, "left", mobile ? 12 : 13, 400);
+    if (fig3filter !== "bf16") {
+      inter(ctx, mobile ? "F16 · 6.0% outside" : "F16 · 6.0% outside the plane", ax + scale * 0.42, ay + (mobile ? 16 : 18), ink(0.78), "left", mobile ? 12 : 13, 400);
     }
-    if (showF16) {
-      var fx = X(cF.x), fy = Y(cF.y);
-      var tx = left + 8;
-      var ty = Y(0.16);
-      hair(ctx, tx + (mobile ? 92 : 148), ty, fx - 10, fy + 8, ink(0.35));
-      inter(ctx, mobile ? "F16 · 6.0% outside" : "F16 · 6.0% outside the plane", tx, ty, ink(0.78), "left", mobile ? 12 : 13, 400);
-    }
-
-    inter(ctx, "in-subspace / true norm", (left + right) / 2, h - 10, ink(0.48), "center", 12, 200);
-    ctx.save();
-    ctx.translate(mobile ? 11 : 14, (top + bot) / 2);
-    ctx.rotate(-Math.PI / 2);
-    inter(ctx, "orthogonal / true norm", 0, 0, ink(0.48), "center", 12, 200);
-    ctx.restore();
   }
 
-  /* ---------- FIG_004: stems and noise floor ---------- */
-  var fig4p = 0;
-
+  /* ---------- FIG_004: eroded stipple and nested noise ---------- */
   function drawFig4() {
     var canvas = $("fig4-plate");
     if (!canvas) return;
@@ -506,71 +524,120 @@
       ["Q6_K", 1.001, true],
       ["Q8_0", 1.001, true]
     ];
-
     var pad = mobile ? 8 : 16;
-    var stemTop = 28;
-    var stemBot = mobile ? h * 0.40 : h * 0.46;
-    function Y(v) { return stemBot - (v / 1.18) * (stemBot - stemTop); }
-
-    hair(ctx, pad, Y(0), w - pad, Y(0), RULE);
-    hair(ctx, pad, Y(1), w - pad, Y(1), RULE);
-    fira(ctx, "0.50", w - pad, Y(0.5), ink(0.4), "right", 11);
-
+    var top = 26;
+    var blockBot = mobile ? h * 0.46 : h * 0.48;
     var slot = (w - pad * 2) / quants.length;
-    quants.forEach(function (q, i) {
-      var local = span(fig4p, 0.10 + i * 0.035, 0.48 + i * 0.03);
-      var x = pad + slot * i + slot * 0.5;
-      var yFull = Y(q[1]);
-      var y = lerp(Y(0), yFull, local);
-      hair(ctx, x, Y(0), x, y, q[2] ? ink(0.82) : red(0.88), 1.15);
-      if (local > 0.04) {
-        ctx.beginPath();
-        ctx.fillStyle = q[2] ? INK : RED;
-        ctx.arc(x, y, mobile ? 3.1 : 3.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (local > 0.82) {
-        fira(ctx, q[1].toFixed(3), x, yFull - 12, q[2] ? ink(0.7) : red(0.9), "center", mobile ? 9 : 11);
-      }
-      fira(ctx, q[0], x, stemBot + 16, ink(0.55), "center", mobile ? 8 : 11);
-    });
+    var nx = mobile ? 8 : 11;
+    var ny = mobile ? 22 : 28;
+    var rnd = mulberry32(0x4b17c0);
+
     inter(ctx, mobile ? "matched projection" : "matched projection, blk.3.attn_k", pad, 12, ink(0.55), "left", 12, 200);
 
-    var divY = stemBot + (mobile ? 36 : 40);
+    quants.forEach(function (q) {
+      var i = quants.indexOf(q);
+      var x0 = pad + slot * i + slot * 0.16;
+      var x1 = pad + slot * (i + 1) - slot * 0.16;
+      var y0 = top;
+      var y1 = blockBot - 28;
+      var keep = clamp(q[1], 0, 1);
+      var total = nx * ny;
+      var solid = Math.round(total * keep);
+      var cells = [];
+      var c, r;
+      for (r = 0; r < ny; r++) {
+        for (c = 0; c < nx; c++) cells.push([c, r]);
+      }
+      for (c = cells.length - 1; c > 0; c--) {
+        r = Math.floor(rnd() * (c + 1));
+        var tmp = cells[c];
+        cells[c] = cells[r];
+        cells[r] = tmp;
+      }
+      cells.forEach(function (cell, idx) {
+        var px = x0 + (cell[0] + 0.5) * (x1 - x0) / nx;
+        var py = y0 + (cell[1] + 0.5) * (y1 - y0) / ny;
+        ctx.beginPath();
+        if (idx < solid) {
+          ctx.fillStyle = q[2] ? ink(0.78) : ink(0.70);
+          ctx.arc(px, py, mobile ? 1.15 : 1.35, 0, Math.PI * 2);
+        } else if (idx < solid + Math.ceil((total - solid) * 0.42)) {
+          ctx.fillStyle = red(0.55);
+          ctx.arc(px, py, mobile ? 0.95 : 1.05, 0, Math.PI * 2);
+        } else {
+          return;
+        }
+        ctx.fill();
+      });
+      fira(ctx, q[1].toFixed(3), (x0 + x1) / 2, y1 + 12, q[2] ? ink(0.7) : red(0.9), "center", mobile ? 9 : 11);
+      fira(ctx, q[0], (x0 + x1) / 2, blockBot - 4, ink(0.55), "center", mobile ? 8 : 11);
+    });
+
+    var divY = blockBot + 10;
     hair(ctx, pad, divY, w - pad, divY, RULE);
 
-    var by = divY + 28;
-    inter(ctx, "95% KLD, signal against noise", pad, by, ink(0.55), "left", 12, 200);
-    var maxK = 0.1719;
-    var barW = w - pad * 2;
-    function strip(y, val, name, color, t) {
-      var ww = (val / maxK) * barW * t;
-      hair(ctx, pad, y + 10, pad + barW, y + 10, RULE);
-      ctx.fillStyle = color;
-      ctx.fillRect(pad, y + 6, ww, 8);
-      inter(ctx, name, pad, y - 4, ink(0.72), "left", 13, 200);
-      if (t > 0.92) fira(ctx, val.toFixed(4), pad + barW, y - 4, ink(0.55), "right", 11);
-    }
-    strip(by + 28, 0.1719, "Q4_K_M noise  ·  2.8×", red(0.78), span(fig4p, 0.46, 0.64));
-    strip(by + 70, 0.0604, "LoRA vs base Q8_0  ·  1×", ink(0.78), span(fig4p, 0.52, 0.70));
+    var noise = 0.1719;
+    var lora = 0.0604;
+    var cy = mobile ? divY + (h - divY) * 0.42 : divY + (h - divY) * 0.52;
+    var cx = mobile ? w * 0.50 : w * 0.30;
+    var rOuter = mobile ? Math.min(w * 0.28, (h - divY) * 0.32) : Math.min(118, (h - divY) * 0.38);
+    var rInner = rOuter * Math.sqrt(lora / noise);
+    var nOuter = mobile ? 420 : 720;
+    var nInner = mobile ? 260 : 460;
+    var k, ang, rad, px, py;
 
-    var ly = by + 112;
-    inter(ctx, "LiveCodeBench v6, Q8_0", pad, ly, ink(0.55), "left", 12, 200);
+    for (k = 0; k < nOuter; k++) {
+      ang = rnd() * Math.PI * 2;
+      rad = Math.sqrt(rnd()) * rOuter;
+      px = cx + Math.cos(ang) * rad;
+      py = cy + Math.sin(ang) * rad;
+      ctx.beginPath();
+      ctx.fillStyle = red(0.28);
+      ctx.arc(px, py, 1.05, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (k = 0; k < nInner; k++) {
+      ang = rnd() * Math.PI * 2;
+      rad = Math.sqrt(rnd()) * rInner;
+      px = cx + Math.cos(ang) * rad;
+      py = cy + Math.sin(ang) * rad;
+      ctx.beginPath();
+      ctx.fillStyle = ink(0.72);
+      ctx.arc(px, py, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = red(0.35);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = ink(0.35);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rInner, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (mobile) {
+      inter(ctx, "Q4_K_M noise · 0.1719 · 2.8×", cx, cy + rOuter + 16, RED, "center", 12, 400);
+      inter(ctx, "LoRA · 0.0604 · 1×", cx, cy + rOuter + 32, ink(0.75), "center", 12, 200);
+    } else {
+      inter(ctx, "Q4_K_M noise · 0.1719 · 2.8×", cx + rOuter + 16, cy - 18, RED, "left", 13, 400);
+      inter(ctx, "LoRA vs base Q8_0 · 0.0604 · 1×", cx + rOuter + 16, cy + 4, ink(0.75), "left", 13, 200);
+    }
+
+    var tx = mobile ? pad : w * 0.62;
+    var ty = mobile ? h - 78 : divY + 36;
+    inter(ctx, "LiveCodeBench v6, Q8_0", tx, ty, ink(0.55), "left", 12, 200);
     var trio = [
-      ["Base", 75, ink(0.78)],
-      ["Fixed FP32", 74, ink(0.78)],
-      ["Shipped Unsloth", 60, red(0.82)]
+      ["75", "Base", INK],
+      ["74", "Fixed FP32", INK],
+      ["60", "Shipped Unsloth", RED]
     ];
     trio.forEach(function (row, i) {
-      var t = span(fig4p, 0.60 + i * 0.04, 0.78 + i * 0.03);
-      var y = ly + 22 + i * (mobile ? 28 : 26);
-      var ww = (row[1] / 175) * (barW - (mobile ? 78 : 92)) * t;
-      hair(ctx, pad, y + 8, pad + barW - (mobile ? 78 : 92), y + 8, RULE);
-      ctx.fillStyle = row[2];
-      ctx.fillRect(pad, y + 4, ww, 8);
-      inter(ctx, row[0], pad, y - 6, ink(0.7), "left", 12, 200);
-      if (t > 0.92) fira(ctx, row[1] + "/175", w - pad, y + 8, ink(0.6), "right", 11);
+      var x = tx + i * (mobile ? 112 : 118);
+      junicode(ctx, row[0], x, ty + 32, row[2], "left", mobile ? 28 : 34);
+      inter(ctx, row[1], x, ty + 56, ink(0.6), "left", 12, 200);
     });
+    fira(ctx, "/ 175", tx, ty + 76, ink(0.45), "left", 11);
   }
 
   function setPressed(selector, attr, value) {
@@ -579,116 +646,83 @@
     });
   }
 
-  function applyScroll(data) {
-    var p1 = scroll.fig1.p;
-    var p2 = scroll.fig2.p;
-    var p3 = scroll.fig3.p;
-    var p4 = scroll.fig4.p;
+  function canvasKey(id) {
+    var canvas = $(id);
+    if (!canvas) return "";
+    var rect = canvas.getBoundingClientRect();
+    return Math.round(rect.width) + "x" + Math.round(rect.height) + "@" + (window.devicePixelRatio || 1);
+  }
 
-    if (!scroll.fig1.manual) {
-      fig1.shatterTo = p1 <= 0.22 ? 0 : (p1 >= 0.72 ? 1 : span(p1, 0.22, 0.72));
-      fig1.mode = fig1.shatterTo > 0.5 ? "bf16" : "intact";
-      syncFig1Tabs();
+  function drawStatic(force) {
+    if (vizData) {
+      var k2 = canvasKey("fig2-cloud") + ":" + fig2mant;
+      if (force || k2 !== fig2DrawnKey) {
+        drawFig2(vizData);
+        fig2DrawnKey = k2;
+      }
+      var k3 = canvasKey("fig3-cloud") + ":" + fig3filter;
+      if (force || k3 !== fig3DrawnKey) {
+        drawFig3(vizData);
+        fig3DrawnKey = k3;
+      }
     }
-    if (!scroll.fig2.manual) {
-      fig2.mantTo = p2 <= 0.20 ? 10 : (p2 >= 0.75 ? 7 : lerp(10, 7, span(p2, 0.20, 0.75)));
-      setPressed("[data-fig2]", "data-fig2", fig2.mantTo > 8.5 ? "f16" : "bf16");
+    var k4 = canvasKey("fig4-plate");
+    if (force || k4 !== fig4DrawnKey) {
+      drawFig4();
+      fig4DrawnKey = k4;
     }
-    if (!scroll.fig3.manual) {
-      fig3morph = p3 <= 0.18 ? 0 : (p3 >= 0.75 ? 1 : span(p3, 0.18, 0.75));
-      fig3filter = fig3morph < 0.08 ? "f16" : "all";
-      setPressed("[data-fig3]", "data-fig3", fig3filter === "f16" ? "f16" : "all");
-    }
-    fig4p = p4;
+  }
 
-    if (reduceMotion) {
-      fig1.shatter = fig1.shatterTo;
-      fig1.zoom = fig1.zoomTo;
-      fig2.mant = fig2.mantTo;
-    } else {
-      fig1.shatter += (fig1.shatterTo - fig1.shatter) * 0.18;
-      fig1.zoom += (fig1.zoomTo - fig1.zoom) * 0.16;
-      fig2.mant += (fig2.mantTo - fig2.mant) * 0.18;
-      if (Math.abs(fig1.shatterTo - fig1.shatter) < 0.002) fig1.shatter = fig1.shatterTo;
-      if (Math.abs(fig1.zoomTo - fig1.zoom) < 0.002) fig1.zoom = fig1.zoomTo;
-      if (Math.abs(fig2.mantTo - fig2.mant) < 0.01) fig2.mant = fig2.mantTo;
-      if (!scroll.fig1.manual && p1 <= 0.22) fig1.shatter = 0;
-      if (!scroll.fig1.manual && p1 >= 0.72 && fig1.shatter > 0.94) fig1.shatter = 1;
-      if (!scroll.fig2.manual && p2 <= 0.20) fig2.mant = 10;
-      if (!scroll.fig2.manual && p2 >= 0.75 && fig2.mant < 7.25) fig2.mant = 7;
-    }
+  var fig1Raf = 0;
 
+  function paintFig1() {
+    fig1Raf = 0;
+    sampleFig1();
     if (!fig1.dragging) {
       fig1.yaw += fig1.vyaw;
       fig1.pitch += fig1.vpitch;
-      fig1.vyaw *= 0.985;
-      fig1.vpitch *= 0.92;
-      if (Math.abs(fig1.vyaw) < 0.0024) fig1.vyaw = fig1.vyaw < 0 ? -0.0024 : 0.0024;
+      fig1.vyaw *= 0.86;
+      fig1.vpitch *= 0.82;
       fig1.pitch = clamp(fig1.pitch, -0.85, 0.85);
     }
-
     drawFig1();
-    if (data) {
-      drawFig2(data);
-      drawFig3(data);
+    if (!fig1.dragging && (Math.abs(fig1.vyaw) > 0.0004 || Math.abs(fig1.vpitch) > 0.0004)) {
+      fig1Raf = requestAnimationFrame(paintFig1);
     }
-    drawFig4();
   }
 
-  function sampleProgress() {
-    var vh = window.innerHeight || 1;
-    var ids = { fig1: "FIG_001", fig2: "FIG_002", fig3: "FIG_003", fig4: "FIG_004" };
-    var key, el, rect;
-    for (key in ids) {
-      el = $(ids[key]);
-      if (!el) continue;
-      rect = el.getBoundingClientRect();
-      scroll[key].raw = reduceMotion ? 1 : rawProgress(rect, vh);
-      if (reduceMotion) scroll[key].p = 1;
-      else scroll[key].p += (scroll[key].raw - scroll[key].p) * 0.22;
-      el.setAttribute("data-scroll-p", scroll[key].p.toFixed(3));
-      el.setAttribute("data-scroll-manual", scroll[key].manual ? "1" : "0");
-    }
+  function requestFig1Paint() {
+    if (fig1Raf) return;
+    fig1Raf = requestAnimationFrame(paintFig1);
   }
 
   function bind() {
-    var data = null;
     buildCloud();
     bindFig1();
+    fig2mant = 7;
+    fig3filter = "all";
+    setPressed("[data-fig2]", "data-fig2", "bf16");
+    setPressed("[data-fig3]", "data-fig3", "all");
     if (reduceMotion) {
+      fig1scroll.p = 1;
+      fig1scroll.raw = 1;
       fig1.shatter = 1;
-      fig1.shatterTo = 1;
       fig1.mode = "bf16";
-      fig2.mant = 7;
-      fig2.mantTo = 7;
-      fig3morph = 1;
-      fig3filter = "all";
-      fig4p = 1;
+      syncFig1Tabs();
     }
 
     document.querySelectorAll("[data-fig2]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        var next = btn.getAttribute("data-fig2");
-        if (scroll.fig2.manual && btn.getAttribute("aria-pressed") === "true") {
-          scroll.fig2.manual = false;
-          return;
-        }
-        scroll.fig2.manual = true;
-        fig2.mantTo = next === "f16" ? 10 : 7;
-        setPressed("[data-fig2]", "data-fig2", next);
+        fig2mant = btn.getAttribute("data-fig2") === "f16" ? 10 : 7;
+        setPressed("[data-fig2]", "data-fig2", fig2mant === 10 ? "f16" : "bf16");
+        drawStatic(true);
       });
     });
     document.querySelectorAll("[data-fig3]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        var next = btn.getAttribute("data-fig3");
-        if (scroll.fig3.manual && btn.getAttribute("aria-pressed") === "true") {
-          scroll.fig3.manual = false;
-          return;
-        }
-        scroll.fig3.manual = true;
-        fig3filter = next;
-        fig3morph = next === "f16" ? 0 : 1;
+        fig3filter = btn.getAttribute("data-fig3");
         setPressed("[data-fig3]", "data-fig3", fig3filter);
+        drawStatic(true);
       });
     });
 
@@ -696,7 +730,8 @@
       fetch("/files/fable5_viz_data.json")
         .then(function (r) { return r.json(); })
         .then(function (json) {
-          data = json;
+          vizData = json;
+          drawStatic(true);
         })
         .catch(function () {
           var note = $("fig-error");
@@ -704,48 +739,43 @@
         });
     }
 
-    function frame() {
-      sampleProgress();
-      applyScroll(data);
-      requestAnimationFrame(frame);
-    }
+    window.addEventListener("scroll", requestFig1Paint, { passive: true });
+    window.addEventListener("resize", function () {
+      requestFig1Paint();
+      drawStatic(true);
+    });
 
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(start);
-    else start();
-    requestAnimationFrame(frame);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        start();
+        requestFig1Paint();
+        drawStatic(true);
+      });
+    } else {
+      start();
+    }
+    requestFig1Paint();
+    drawFig4();
 
     window.__fable5 = {
       progress: function () {
-        return {
-          fig1: scroll.fig1.p,
-          fig2: scroll.fig2.p,
-          fig3: scroll.fig3.p,
-          fig4: scroll.fig4.p
-        };
+        return { fig1: fig1scroll.p };
       },
       raw: function () {
-        return {
-          fig1: scroll.fig1.raw,
-          fig2: scroll.fig2.raw,
-          fig3: scroll.fig3.raw,
-          fig4: scroll.fig4.raw
-        };
+        return { fig1: fig1scroll.raw };
       },
       manual: function () {
-        return {
-          fig1: scroll.fig1.manual,
-          fig2: scroll.fig2.manual,
-          fig3: scroll.fig3.manual
-        };
+        return { fig1: fig1scroll.manual };
       },
       state: function () {
         return {
           shatter: fig1.shatter,
-          mant: fig2.mant,
-          morph: fig3morph,
-          fig4: fig4p,
+          mant: fig2mant,
           filter: fig3filter,
-          mode: fig1.mode
+          mode: fig1.mode,
+          fig2: fig2mant,
+          fig3: fig3filter,
+          fig4: 1
         };
       }
     };
