@@ -95,7 +95,7 @@ html, body { overflow-x: hidden; }
   #fig1-cloud{ height: 380px; }
   #fig2-cloud{ height: 380px; }
   #fig3-cloud{ height: 400px; }
-  #fig4-plate{ height: 760px; }
+  #fig4-plate{ height: 784px; }
 }
 </style>
 

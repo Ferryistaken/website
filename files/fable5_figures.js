@@ -434,7 +434,7 @@
       fira(ctx, "W+3·ULP", X(3), lineY + 22, ink(0.4), "center", 11);
     }
     inter(ctx, mant === 10 ? "½ ULP F16" : "½ ULP BF16", X(half) + 6, mountTop + 12, RED, "left", mobile ? 11 : 12, 400);
-    inter(ctx, "snapped onto W", X(0), mountTop + (mobile ? 28 : 32), red(0.85), "center", mobile ? 11 : 13, 200);
+    inter(ctx, "snapped onto W", X(0) - (mobile ? 10 : 8), mountTop + (mobile ? 28 : 32), red(0.85), "right", mobile ? 11 : 13, 200);
     if (!mobile) {
       inter(ctx, "cleared the ridge", X(2.4), mountTop + 18, ink(0.62), "left", 13, 200);
     }
@@ -578,7 +578,7 @@
 
     var noise = 0.1719;
     var lora = 0.0604;
-    var cy = mobile ? divY + (h - divY) * 0.42 : divY + (h - divY) * 0.52;
+    var cy = mobile ? divY + (h - divY) * 0.34 : divY + (h - divY) * 0.52;
     var cx = mobile ? w * 0.50 : w * 0.30;
     var rOuter = mobile ? Math.min(w * 0.28, (h - divY) * 0.32) : Math.min(118, (h - divY) * 0.38);
     var rInner = rOuter * Math.sqrt(lora / noise);
@@ -624,16 +624,21 @@
       inter(ctx, "LoRA vs base Q8_0 · 0.0604 · 1×", cx + rOuter + 16, cy + 4, ink(0.75), "left", 13, 200);
     }
 
-    var tx = mobile ? pad : w * 0.62;
-    var ty = mobile ? h - 78 : divY + 36;
-    inter(ctx, "LiveCodeBench v6, Q8_0", tx, ty, ink(0.55), "left", 12, 200);
     var trio = [
       ["75", "Base", INK],
       ["74", "Fixed FP32", INK],
       ["60", "Shipped Unsloth", RED]
     ];
+    ctx.font = "200 12px Inter, sans-serif";
+    var lastLabelW = ctx.measureText("Shipped Unsloth").width;
+    var colGap = mobile ? 112 : 108;
+    var trioW = colGap * 2 + lastLabelW;
+    var tx = mobile ? pad : Math.min(w * 0.58, w - pad - trioW);
+    if (tx + trioW > w - pad) tx = Math.max(pad, w - pad - trioW);
+    var ty = mobile ? h - 90 : divY + 36;
+    inter(ctx, "LiveCodeBench v6, Q8_0", tx, ty, ink(0.55), "left", 12, 200);
     trio.forEach(function (row, i) {
-      var x = tx + i * (mobile ? 112 : 118);
+      var x = tx + i * colGap;
       junicode(ctx, row[0], x, ty + 32, row[2], "left", mobile ? 28 : 34);
       inter(ctx, row[1], x, ty + 56, ink(0.6), "left", 12, 200);
     });
