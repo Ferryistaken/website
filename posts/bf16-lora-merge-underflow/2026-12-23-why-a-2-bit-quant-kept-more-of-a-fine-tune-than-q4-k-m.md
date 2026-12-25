@@ -4,7 +4,7 @@ title: "Re: Qwen4-35B-A3B-Fable-5-Coding-Distilled"
 date: 2026-12-23T12:00:00Z
 tags: [ai]
 description: A weight-space audit and coding eval of the Fable-5 Qwen4 distill. The default Q4_K_M lost most of a light LoRA to a BF16 merge. The later 2-bit files kept it in F16.
-words: 1270
+words: 1253
 ---
 
 I spent a few days checking [`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF). HEAD is `bc7cb79215`. The repo has about 792,000 downloads. A [`@HuggingModels` post](https://x.com/HuggingModels/status/2131980690451517713) about it has 447,000 views and 5,500 bookmarks. Shipping a local coding model is cheap now. Checking one still takes the adapter, the merge script, and a weekend.
@@ -89,6 +89,10 @@ For this repo, I would also keep the chat template and the tensor-type layout fi
 
 ## The script
 
-The weight checks use HTTP range requests against the public GGUFs and the base shards. You do not need to download every quant to repeat them. The script is `lora_merge_audit.py`. I will put the finished file at [`/files/lora_merge_audit.py`](/files/lora_merge_audit.py). Until then that path is a placeholder.
+The weight checks use HTTP range requests against the public GGUFs and the base shards. You do not need to download every quant to repeat them. The script is [`lora_merge_audit.py`](/files/lora_merge_audit.py):
+
+```bash
+curl -O https://alessandroferrari.live/files/lora_merge_audit.py
+```
 
 `banyohavlusu23` shipped the adapter and the merge script. That is the part that made a public check possible. The download count moved faster than the check. That is the part I wanted to write down.
