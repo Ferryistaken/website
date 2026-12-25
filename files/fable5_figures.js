@@ -1,275 +1,470 @@
-/* FIG_001–FIG_004. Vanilla canvas. Data: /files/fable5_viz_data.json */
+/* Four borderless figures for the Fable-5 audit.
+   Palette and type match alessandroferrari.live.
+   Data: /files/fable5_viz_data.json */
 (function () {
-  var INK = "#141413";
-  var PAPER = "#faf9f6";
-  var TEAL = "#1a7f5a";
-  var TEAL_GLOW = "#2dd4bf";
-  var RED = "#c93b2b";
-  var RED_GLOW = "#ef4444";
-  var SLATE = "#6b7280";
-  var RULE = "#d9d4c8";
-  var OBSIDIAN = "#0e1012";
+  var INK = "#202423";
+  var RED = "#d01212";
+  var RULE = "#e9e9e9";
 
   function $(id) { return document.getElementById(id); }
+
+  function ink(a) { return "rgba(32,36,35," + a + ")"; }
+  function red(a) { return "rgba(208,18,18," + a + ")"; }
 
   function fit(canvas) {
     var dpr = Math.max(1, window.devicePixelRatio || 1);
     var rect = canvas.getBoundingClientRect();
     var w = Math.max(1, Math.round(rect.width));
     var h = Math.max(1, Math.round(rect.height));
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    var bw = Math.round(w * dpr);
+    var bh = Math.round(h * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
     var ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
     return { ctx: ctx, w: w, h: h };
   }
 
-  function hair(ctx, x1, y1, x2, y2, color) {
+  function hair(ctx, x1, y1, x2, y2, color, width) {
     ctx.strokeStyle = color || RULE;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = width || 1;
     ctx.beginPath();
     ctx.moveTo(Math.round(x1) + 0.5, Math.round(y1) + 0.5);
     ctx.lineTo(Math.round(x2) + 0.5, Math.round(y2) + 0.5);
     ctx.stroke();
   }
 
-  function label(ctx, text, x, y, color, size, align) {
-    ctx.fillStyle = color || INK;
+  function fira(ctx, text, x, y, color, align, size) {
+    ctx.fillStyle = color || ink(0.55);
     ctx.font = (size || 11) + "px 'Fira Code', ui-monospace, monospace";
     ctx.textAlign = align || "left";
     ctx.textBaseline = "middle";
     ctx.fillText(text, x, y);
   }
 
+  function inter(ctx, text, x, y, color, align, size, weight) {
+    ctx.fillStyle = color || ink(0.72);
+    ctx.font = (weight || 200) + " " + (size || 13) + "px Inter, sans-serif";
+    ctx.textAlign = align || "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y);
+  }
+
+  function junicode(ctx, text, x, y, color, align, size) {
+    ctx.fillStyle = color || INK;
+    ctx.font = (size || 22) + "px Junicode, Domine, serif";
+    ctx.textAlign = align || "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y);
+  }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
   function ulpHalfLog(logw, mantBits) {
     var w = Math.pow(10, logw);
     if (!(w > 0)) return -12;
     var e = Math.floor(Math.log2(w));
-    var half = Math.pow(2, e - mantBits - 1);
-    return Math.log10(half);
+    return Math.log10(Math.pow(2, e - mantBits - 1));
   }
 
-  function drawFig1(data) {
-    var field = $("fig1-field");
-    var ruler = $("fig1-ruler");
-    if (!field || !ruler) return;
+  /* ---------- FIG_001: 3D ink cloud ---------- */
+  var cloud = null;
+  var fig1 = {
+    yaw: 0.55,
+    pitch: 0.28,
+    vyaw: 0.0024,
+    vpitch: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    shatter: 1,
+    shatterTo: 1,
+    zoom: 0,
+    zoomTo: 0,
+    mode: "bf16"
+  };
 
-    var a = fit(field);
-    var ctx = a.ctx, w = a.w, h = a.h;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, w, h);
-
-    var pad = 16;
-    var cols = w < 520 ? 50 : 100;
-    var rows = Math.ceil(5000 / cols);
-    var gw = w - pad * 2;
-    var gh = h - 36;
-    var dx = gw / cols;
-    var dy = gh / rows;
-    var loraDots = 200; /* 4.0% of 5,000, matching 1.405B / 35B */
-    for (var i = 0; i < 5000; i++) {
-      var c = i % cols;
-      var r = Math.floor(i / cols);
-      var x = pad + c * dx + dx * 0.5;
-      var y = 22 + r * dy + dy * 0.5;
-      var lora = i >= 5000 - loraDots;
-      ctx.beginPath();
-      ctx.fillStyle = lora ? TEAL : "rgba(20,20,19,0.18)";
-      ctx.arc(x, y, lora ? 1.7 : 1.15, 0, Math.PI * 2);
-      ctx.fill();
+  function buildCloud() {
+    var rnd = mulberry32(0x51f15e);
+    var pts = [];
+    var i, y, r, theta, rad, jx, jy, jz;
+    var golden = Math.PI * (3 - Math.sqrt(5));
+    for (i = 0; i < 5760; i++) {
+      y = 1 - (i / 5759) * 2;
+      r = Math.sqrt(Math.max(0, 1 - y * y));
+      theta = golden * i;
+      rad = 0.78 + rnd() * 0.22;
+      jx = (rnd() - 0.5) * 0.045;
+      jy = (rnd() - 0.5) * 0.045;
+      jz = (rnd() - 0.5) * 0.045;
+      pts.push({
+        x: Math.cos(theta) * r * rad + jx,
+        y: y * rad + jy,
+        z: Math.sin(theta) * r * rad + jz,
+        kind: "base",
+        shatter: false,
+        sx: 0, sy: 0, sz: 0
+      });
     }
-    label(ctx, "35,000M  ·  5,000 marks  ·  7M params each", pad, 12, SLATE, 10);
-    label(ctx, "4.0% LoRA", w - pad, 12, TEAL, 10, "right");
-
-    /* Real k_proj sample as the exploded callout strip */
-    var pts = data.deadzone_points_log10;
-    var insetY = h - 14;
-    var insetX = pad;
-    var insetW = w - pad * 2;
-    var step = insetW / pts.length;
-    for (var j = 0; j < pts.length; j++) {
-      ctx.fillStyle = pts[j][2] ? TEAL : RED;
-      ctx.fillRect(insetX + j * step, insetY, Math.max(0.6, step), 6);
+    var vanishN = Math.round(240 * 0.7153);
+    for (i = 0; i < 240; i++) {
+      var t = i / 239;
+      var ang = t * Math.PI * 7.2 + rnd() * 0.35;
+      var tube = 0.07 + rnd() * 0.09;
+      var helixR = 0.16 + 0.07 * Math.sin(t * Math.PI * 3);
+      var cx = Math.cos(ang) * helixR + (rnd() - 0.5) * tube;
+      var cy = (t - 0.5) * 0.62 + (rnd() - 0.5) * tube;
+      var cz = Math.sin(ang) * helixR + (rnd() - 0.5) * tube;
+      var shatter = i < vanishN;
+      var dirx = cx + (rnd() - 0.5) * 0.4;
+      var diry = cy + (rnd() - 0.5) * 0.4;
+      var dirz = cz + (rnd() - 0.5) * 0.4;
+      var len = Math.sqrt(dirx * dirx + diry * diry + dirz * dirz) || 1;
+      var dist = 0.72 + rnd() * 0.55;
+      pts.push({
+        x: cx, y: cy, z: cz,
+        kind: "lora",
+        shatter: shatter,
+        sx: cx + dirx / len * dist,
+        sy: cy + diry / len * dist,
+        sz: cz + dirz / len * dist
+      });
     }
-
-    var b = fit(ruler);
-    ctx = b.ctx; w = b.w; h = b.h;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, w, h);
-    var left = 28, right = w - 16, top = 28, bot = h - 28;
-    var x0 = -7, x1 = 0;
-    function X(logv) { return left + (logv - x0) / (x1 - x0) * (right - left); }
-
-    /* half-ULP dead zone for BF16 across the median octave */
-    var medW = 0.0136;
-    var e = Math.floor(Math.log2(medW));
-    var half = Math.pow(2, e - 8);
-    var ulp = Math.pow(2, e - 7);
-    var f16ulp = Math.pow(2, e - 10);
-    ctx.fillStyle = "rgba(201,59,43,0.12)";
-    ctx.fillRect(X(Math.log10(1e-7)), top, X(Math.log10(half)) - X(Math.log10(1e-7)), bot - top);
-
-    hair(ctx, left, bot, right, bot, INK);
-    for (var p = -7; p <= 0; p++) {
-      var xx = X(p);
-      hair(ctx, xx, bot, xx, bot + 6, INK);
-      label(ctx, "1e" + p, xx, bot + 16, SLATE, 10, "center");
-    }
-
-    function mark(val, name, color, y, align) {
-      var xx = X(Math.log10(val));
-      hair(ctx, xx, top + 8, xx, bot, color);
-      label(ctx, name, xx, y, color, w < 520 ? 9 : 10, align || "center");
-    }
-    if (w < 520) {
-      mark(f16ulp, "F16 ULP", TEAL, 12, "left");
-      mark(1.71e-5, "|dW|", RED, 24, "left");
-      mark(0.0136, "|W|", INK, 12, "center");
-    } else {
-      mark(f16ulp, "F16 ULP", TEAL, 12, "right");
-      mark(1.71e-5, "median |dW|", RED, 12, "left");
-      mark(half, "half-ULP", RED, h - 10, "left");
-      mark(ulp, "BF16 ULP", SLATE, 24, "right");
-      mark(0.0136, "median |W|", INK, 12, "center");
-    }
+    cloud = pts;
   }
 
-  function drawFig2(data, mode, t) {
-    var canvas = $("fig2-cloud");
-    if (!canvas) return;
+  function rotatePoint(p, yaw, pitch) {
+    var cy = Math.cos(yaw), sy = Math.sin(yaw);
+    var cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var x1 = p.x * cy - p.z * sy;
+    var z1 = p.x * sy + p.z * cy;
+    var y1 = p.y * cp - z1 * sp;
+    var z2 = p.y * sp + z1 * cp;
+    return { x: x1, y: y1, z: z2 };
+  }
+
+  function drawFig1() {
+    var canvas = $("fig1-cloud");
+    if (!canvas || !cloud) return;
     var a = fit(canvas);
     var ctx = a.ctx, w = a.w, h = a.h;
-    ctx.fillStyle = OBSIDIAN;
-    ctx.fillRect(0, 0, w, h);
+    var mobile = w < 520;
+    var cx = w * 0.5;
+    var cy = h * 0.50;
+    var zoom = fig1.zoom;
+    var scale = Math.min(w, h) * lerp(0.46, 0.78, zoom);
+    var persp = lerp(2.55, 1.85, zoom);
+    var shatter = fig1.shatter;
+    var projected = [];
+    var i, p, q, px, py, pz, depth, alpha, rad;
 
+    for (i = 0; i < cloud.length; i++) {
+      p = cloud[i];
+      var x = p.x, y = p.y, z = p.z;
+      if (p.kind === "lora" && p.shatter) {
+        x = lerp(p.x, p.sx, shatter);
+        y = lerp(p.y, p.sy, shatter);
+        z = lerp(p.z, p.sz, shatter);
+      }
+      q = rotatePoint({ x: x, y: y, z: z }, fig1.yaw, fig1.pitch);
+      pz = q.z + persp;
+      if (pz < 0.2) pz = 0.2;
+      px = cx + (q.x / pz) * scale * persp;
+      py = cy + (q.y / pz) * scale * persp;
+      depth = clamp((q.z + 1.15) / 2.3, 0, 1);
+      projected.push({
+        x: px, y: py, z: q.z, depth: depth,
+        kind: p.kind, shatter: p.shatter
+      });
+    }
+    projected.sort(function (a, b) { return a.z - b.z; });
+
+    for (i = 0; i < projected.length; i++) {
+      p = projected[i];
+      if (p.kind === "base") {
+        alpha = lerp(0.08, 0.20, p.depth) * lerp(1, 0.10, zoom);
+        rad = lerp(0.55, 1.35, p.depth) * (mobile ? 0.85 : 1);
+        ctx.fillStyle = ink(alpha);
+      } else if (p.shatter && shatter > 0.02) {
+        alpha = lerp(0.88, 0.22, shatter) + shatter * lerp(0.18, 0.55, p.depth);
+        if (shatter < 1) alpha = lerp(0.82, lerp(0.28, 0.62, p.depth), shatter);
+        rad = lerp(1.7, 1.45, shatter) * lerp(0.9, 1.35, p.depth) * (zoom ? 1.25 : 1);
+        ctx.fillStyle = shatter > 0.45 ? red(clamp(alpha, 0.18, 0.78)) : ink(0.78);
+      } else {
+        alpha = lerp(0.55, 0.92, p.depth);
+        rad = lerp(1.35, 2.15, p.depth) * (zoom ? 1.35 : 1) * (mobile ? 0.9 : 1);
+        ctx.fillStyle = ink(alpha);
+      }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (!mobile) {
+      junicode(ctx, shatter > 0.5 ? "71.5%" : "4.0%", 18, 28, shatter > 0.5 ? RED : INK, "left", 28);
+      inter(ctx, shatter > 0.5 ? "of the LoRA snapped back to zero" : "of the weights were touched by LoRA", 18, 52, ink(0.55), "left", 13, 200);
+    } else {
+      junicode(ctx, shatter > 0.5 ? "71.5%" : "4.0%", 8, 20, shatter > 0.5 ? RED : INK, "left", 22);
+    }
+  }
+
+  function tickFig1() {
+    if (!fig1.dragging) {
+      fig1.yaw += fig1.vyaw;
+      fig1.pitch += fig1.vpitch;
+      fig1.vyaw *= 0.985;
+      fig1.vpitch *= 0.92;
+      if (Math.abs(fig1.vyaw) < 0.0024) fig1.vyaw = fig1.vyaw < 0 ? -0.0024 : 0.0024;
+      fig1.pitch = clamp(fig1.pitch, -0.85, 0.85);
+    }
+    fig1.shatter += (fig1.shatterTo - fig1.shatter) * 0.08;
+    fig1.zoom += (fig1.zoomTo - fig1.zoom) * 0.08;
+    if (Math.abs(fig1.shatterTo - fig1.shatter) < 0.001) fig1.shatter = fig1.shatterTo;
+    if (Math.abs(fig1.zoomTo - fig1.zoom) < 0.001) fig1.zoom = fig1.zoomTo;
+    drawFig1();
+    requestAnimationFrame(tickFig1);
+  }
+
+  function bindFig1() {
+    var canvas = $("fig1-cloud");
+    if (!canvas) return;
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", function (e) {
+      fig1.dragging = true;
+      fig1.lastX = e.clientX;
+      fig1.lastY = e.clientY;
+      fig1.vyaw = 0;
+      fig1.vpitch = 0;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!fig1.dragging) return;
+      var dx = e.clientX - fig1.lastX;
+      var dy = e.clientY - fig1.lastY;
+      fig1.yaw += dx * 0.008;
+      fig1.pitch = clamp(fig1.pitch + dy * 0.008, -0.95, 0.95);
+      fig1.vyaw = dx * 0.008;
+      fig1.vpitch = dy * 0.004;
+      fig1.lastX = e.clientX;
+      fig1.lastY = e.clientY;
+    });
+    function endDrag() { fig1.dragging = false; }
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+
+    document.querySelectorAll("[data-fig1]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var next = btn.getAttribute("data-fig1");
+        if (next === "zoom") {
+          fig1.zoomTo = fig1.zoomTo > 0.5 ? 0 : 1;
+        } else {
+          fig1.mode = next;
+          fig1.shatterTo = next === "bf16" ? 1 : 0;
+        }
+        document.querySelectorAll("[data-fig1]").forEach(function (b) {
+          var key = b.getAttribute("data-fig1");
+          var on = key === "zoom" ? fig1.zoomTo > 0.5 : key === fig1.mode;
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+      });
+    });
+  }
+
+  /* ---------- FIG_002: staircase canyon ---------- */
+  var fig2 = { mant: 7, mantTo: 7 };
+
+  function drawFig2(data) {
+    var canvas = $("fig2-cloud");
+    if (!canvas || !data) return;
+    var a = fit(canvas);
+    var ctx = a.ctx, w = a.w, h = a.h;
+    var mobile = w < 520;
     var pts = data.deadzone_points_log10;
-    var left = 42, right = w - 14, top = 18, bot = h - 32;
-    var xmin = -5.1, xmax = -0.2, ymin = -8.1, ymax = -3.8;
+    var left = mobile ? 36 : 52;
+    var right = w - (mobile ? 10 : 18);
+    var top = mobile ? 28 : 34;
+    var bot = h - (mobile ? 36 : 40);
+    var xmin = -5.05, xmax = -0.22, ymin = -8.05, ymax = -3.85;
     function X(v) { return left + (v - xmin) / (xmax - xmin) * (right - left); }
     function Y(v) { return bot - (v - ymin) / (ymax - ymin) * (bot - top); }
 
-    ctx.strokeStyle = "rgba(250,249,246,0.08)";
-    ctx.lineWidth = 1;
-    for (var gx = -5; gx <= 0; gx++) hair(ctx, X(gx), top, X(gx), bot, "rgba(250,249,246,0.08)");
-    for (var gy = -8; gy <= -4; gy++) hair(ctx, left, Y(gy), right, Y(gy), "rgba(250,249,246,0.08)");
+    hair(ctx, left, bot, right, bot, RULE);
+    hair(ctx, left, top, left, bot, RULE);
 
-    var mant = mode === "f16" ? 10 : 7;
-    /* dead zone under the staircase */
+    var ticksX = mobile ? [-4, -3, -2, -1] : [-5, -4, -3, -2, -1];
+    ticksX.forEach(function (t) {
+      hair(ctx, X(t), bot, X(t), bot + 4, RULE);
+      fira(ctx, String(t), X(t), bot + 14, ink(0.42), "center", 11);
+    });
+    [-8, -7, -6, -5, -4].forEach(function (t) {
+      hair(ctx, left - 4, Y(t), left, Y(t), RULE);
+      fira(ctx, String(t), left - 7, Y(t), ink(0.42), "right", 11);
+    });
+    inter(ctx, "log10 |W|", (left + right) / 2, h - 10, ink(0.5), "center", 12, 200);
+    ctx.save();
+    ctx.translate(mobile ? 11 : 14, (top + bot) / 2);
+    ctx.rotate(-Math.PI / 2);
+    inter(ctx, "log10 |ΔW|", 0, 0, ink(0.5), "center", 12, 200);
+    ctx.restore();
+
+    var mant = fig2.mant;
     ctx.beginPath();
     var started = false;
-    for (var i = 0; i <= 240; i++) {
-      var lx = xmin + (xmax - xmin) * i / 240;
-      var ly = ulpHalfLog(lx, mant);
-      var yy = Y(Math.max(ymin, Math.min(ymax, ly)));
-      if (!started) { ctx.moveTo(X(lx), bot); ctx.lineTo(X(lx), yy); started = true; }
-      else ctx.lineTo(X(lx), yy);
+    var k, lx, ly;
+    for (k = 0; k <= 480; k++) {
+      lx = xmin + (xmax - xmin) * k / 480;
+      ly = ulpHalfLog(lx, mant);
+      if (ly < ymin - 0.05 || ly > ymax + 0.05) { started = false; continue; }
+      if (!started) { ctx.moveTo(X(lx), Y(clamp(ly, ymin, ymax))); started = true; }
+      else ctx.lineTo(X(lx), Y(clamp(ly, ymin, ymax)));
     }
-    ctx.lineTo(X(xmax), bot);
-    ctx.closePath();
-    ctx.fillStyle = "rgba(201,59,43,0.16)";
-    ctx.fill();
-
-    ctx.beginPath();
-    started = false;
-    for (var k = 0; k <= 400; k++) {
-      var lx2 = xmin + (xmax - xmin) * k / 400;
-      var ly2 = ulpHalfLog(lx2, mant);
-      if (ly2 < ymin || ly2 > ymax) { started = false; continue; }
-      if (!started) { ctx.moveTo(X(lx2), Y(ly2)); started = true; }
-      else ctx.lineTo(X(lx2), Y(ly2));
-    }
-    ctx.strokeStyle = mode === "f16" ? TEAL_GLOW : RED_GLOW;
-    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = RED;
+    ctx.lineWidth = 1.15;
     ctx.stroke();
 
     var zeroed = 0;
-    for (var n = 0; n < pts.length; n++) {
-      var surv = mode === "f16" ? pts[n][3] : pts[n][2];
+    var i, p, surv, px, py, settled;
+    settled = Math.abs(fig2.mant - fig2.mantTo) < 0.02;
+    for (i = 0; i < pts.length; i++) {
+      p = pts[i];
+      if (settled) surv = fig2.mantTo === 10 ? p[3] : p[2];
+      else surv = p[1] >= ulpHalfLog(p[0], fig2.mant);
       if (!surv) zeroed++;
-      var px = X(pts[n][0]);
-      var py = Y(pts[n][1]);
+      px = X(p[0]);
+      py = Y(p[1]);
       ctx.beginPath();
-      if (surv) {
-        ctx.fillStyle = "rgba(45,212,191,0.85)";
-        ctx.arc(px, py, 1.7, 0, Math.PI * 2);
-      } else {
-        ctx.fillStyle = "rgba(239,68,68,0.55)";
-        ctx.arc(px, py, 1.35, 0, Math.PI * 2);
-      }
+      ctx.fillStyle = surv ? ink(0.62) : red(0.26);
+      ctx.arc(px, py, surv ? 1.35 : 1.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    label(ctx, "log10 |W|", (left + right) / 2, h - 12, "rgba(250,249,246,0.7)", 10, "center");
-    ctx.save();
-    ctx.translate(12, (top + bot) / 2);
-    ctx.rotate(-Math.PI / 2);
-    label(ctx, "log10 |dW|", 0, 0, "rgba(250,249,246,0.7)", 10, "center");
-    ctx.restore();
+    var zeroY = bot - 12;
+    if (!mobile) {
+      inter(ctx, "half-ULP staircase", right - 2, clamp(Y(ulpHalfLog(-0.85, mant)) - 16, top + 12, bot - 20), RED, "right", 13, 400);
+      inter(ctx, "survived the cast", X(-4.85), Y(-4.02), ink(0.7), "left", 13, 200);
+      inter(ctx, "snapped back to zero", X(-4.85), zeroY, red(0.85), "left", 13, 200);
+    } else {
+      inter(ctx, "survived", X(-4.9), Y(-4.05), ink(0.7), "left", 12, 200);
+    }
 
     var readout = $("fig2-readout");
     if (readout) {
       var pct = (100 * zeroed / pts.length).toFixed(1);
-      var proj = mode === "f16" ? data.stats.proj_f16.toFixed(3) : data.stats.proj_bf16.toFixed(3);
-      readout.textContent = (mode === "f16" ? "F16" : "BF16") +
-        "   zeroed in this 4,000-point sample: " + pct + "%" +
-        "   full-tensor projection: " + proj;
+      readout.textContent = (fig2.mantTo === 10 ? "F16" : "BF16") +
+        " · " + pct + "% of the 4,000-point sample sits below the staircase";
     }
   }
 
-  function drawFig3(data, filter) {
+  function tickFig2(data) {
+    var target = fig2.mantTo;
+    if (Math.abs(fig2.mant - target) > 0.01) {
+      fig2.mant += (target - fig2.mant) * 0.12;
+      drawFig2(data);
+      requestAnimationFrame(function () { tickFig2(data); });
+    } else {
+      fig2.mant = target;
+      drawFig2(data);
+    }
+  }
+
+  /* ---------- FIG_003: subspace halo ---------- */
+  var fig3filter = "all";
+
+  function drawFig3(data) {
     var canvas = $("fig3-cloud");
-    if (!canvas) return;
+    if (!canvas || !data) return;
     var a = fit(canvas);
     var ctx = a.ctx, w = a.w, h = a.h;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, w, h);
-    var left = 46, right = w - 16, top = 18, bot = h - 34;
-    var xmin = 0.2, xmax = 1.1, ymin = 0.0, ymax = 0.75;
+    var mobile = w < 520;
+    var left = mobile ? 28 : 46;
+    var right = w - (mobile ? 12 : 22);
+    var top = mobile ? 26 : 32;
+    var bot = h - (mobile ? 34 : 38);
+    var xmin = 0.12, xmax = 1.18, ymin = -0.06, ymax = 0.82;
     function X(v) { return left + (v - xmin) / (xmax - xmin) * (right - left); }
     function Y(v) { return bot - (v - ymin) / (ymax - ymin) * (bot - top); }
 
-    for (var gx = 0.2; gx <= 1.05; gx += 0.2) hair(ctx, X(gx), top, X(gx), bot, RULE);
-    for (var gy = 0; gy <= 0.7; gy += 0.1) hair(ctx, left, Y(gy), right, Y(gy), RULE);
-
-    /* radial arcs from the ideal target */
-    ctx.strokeStyle = "rgba(20,20,19,0.18)";
-    [0.1, 0.25, 0.4, 0.55].forEach(function (rad) {
+    var ox = X(1), oy = Y(0);
+    var sx = (right - left) / (xmax - xmin);
+    var sy = (bot - top) / (ymax - ymin);
+    var rx = sx;
+    [0.15, 0.30, 0.45, 0.60].forEach(function (rad) {
+      ctx.strokeStyle = RULE;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(X(1), Y(0), rad * (right - left) / (xmax - xmin), Math.PI, Math.PI * 1.5);
+      ctx.ellipse(ox, oy, rad * rx, rad * sy, 0, Math.PI, Math.PI * 1.5);
       ctx.stroke();
     });
+    hair(ctx, ox - 11, oy, ox + 11, oy, ink(0.55));
+    hair(ctx, ox, oy - 11, ox, oy + 11, ink(0.55));
+    inter(ctx, "ideal rank-32 LoRA", ox - 10, oy + (mobile ? 18 : 22), ink(0.62), "right", mobile ? 11 : 13, 200);
 
-    function cloud(rows, color) {
-      for (var i = 0; i < rows.length; i++) {
+    function cloud(rows, color, r) {
+      var i;
+      for (i = 0; i < rows.length; i++) {
         ctx.beginPath();
         ctx.fillStyle = color;
-        ctx.arc(X(rows[i][0]), Y(rows[i][1]), 2.4, 0, Math.PI * 2);
+        ctx.arc(X(rows[i][0]), Y(rows[i][1]), r, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    if (filter !== "f16") cloud(data.subspace_rows_normalized.bf16, "rgba(201,59,43,0.72)");
-    if (filter !== "bf16") cloud(data.subspace_rows_normalized.f16, "rgba(26,127,90,0.78)");
+    var rows = data.subspace_rows_normalized;
+    if (fig3filter !== "f16") cloud(rows.bf16, red(0.68), mobile ? 2.1 : 2.5);
+    if (fig3filter !== "bf16") cloud(rows.f16, ink(0.72), mobile ? 2.0 : 2.4);
 
-    var tx = X(1), ty = Y(0);
-    hair(ctx, tx - 8, ty, tx + 8, ty, INK);
-    hair(ctx, tx, ty - 8, tx, ty + 8, INK);
-    label(ctx, "ideal (1, 0)", tx - 6, ty - 12, INK, 10, "right");
-    label(ctx, "in-subspace norm / true norm", (left + right) / 2, h - 12, SLATE, 10, "center");
+    function centroid(list) {
+      var x = 0, y = 0, i;
+      for (i = 0; i < list.length; i++) { x += list[i][0]; y += list[i][1]; }
+      return { x: x / list.length, y: y / list.length };
+    }
+    var cB = centroid(rows.bf16);
+    var cF = centroid(rows.f16);
+
+    if (fig3filter !== "f16") {
+      var bx = X(cB.x), by = Y(cB.y);
+      var lx = mobile ? 10 : 18;
+      var ly = mobile ? 18 : 22;
+      hair(ctx, lx + (mobile ? 78 : 118), ly + 4, bx - 8, by - 6, red(0.45));
+      inter(ctx, mobile ? "BF16 · 58.5% outside" : "BF16 · 58.5% of squared norm outside the plane", lx, ly, RED, "left", mobile ? 12 : 13, 400);
+    }
+    if (fig3filter !== "bf16") {
+      var fx = X(cF.x), fy = Y(cF.y);
+      var tx = left + 8;
+      var ty = Y(0.16);
+      hair(ctx, tx + (mobile ? 92 : 148), ty, fx - 10, fy + 8, ink(0.35));
+      inter(ctx, mobile ? "F16 · 6.0% outside" : "F16 · 6.0% outside the plane", tx, ty, ink(0.78), "left", mobile ? 12 : 13, 400);
+    }
+
+    inter(ctx, "in-subspace / true norm", (left + right) / 2, h - 10, ink(0.48), "center", 12, 200);
     ctx.save();
-    ctx.translate(12, (top + bot) / 2);
+    ctx.translate(mobile ? 11 : 14, (top + bot) / 2);
     ctx.rotate(-Math.PI / 2);
-    label(ctx, "orthogonal leak / true norm", 0, 0, SLATE, 10, "center");
+    inter(ctx, "orthogonal / true norm", 0, 0, ink(0.48), "center", 12, 200);
     ctx.restore();
   }
 
+  /* ---------- FIG_004: stems and noise floor ---------- */
   function drawFig4() {
     var canvas = $("fig4-plate");
     if (!canvas) return;
     var a = fit(canvas);
     var ctx = a.ctx, w = a.w, h = a.h;
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, w, h);
-
+    var mobile = w < 560;
     var quants = [
       ["IQ2_XXS", 0.994, true],
       ["IQ2_XS", 0.998, true],
@@ -279,111 +474,126 @@
       ["Q6_K", 1.001, true],
       ["Q8_0", 1.001, true]
     ];
-    var split = w < 640;
-    var leftW = split ? w : w * 0.58;
-    var pad = 18;
-    var base = split ? h * 0.42 : h - 36;
-    var top = 28;
-    function Y(v) { return base - v / 1.15 * (base - top); }
-    hair(ctx, pad, Y(0), leftW - 12, Y(0), INK);
-    hair(ctx, pad, Y(1), leftW - 12, Y(1), "rgba(26,127,90,0.45)");
-    hair(ctx, pad, Y(0.504), leftW - 12, Y(0.504), "rgba(201,59,43,0.45)");
-    var slot = (leftW - pad - 16) / quants.length;
+
+    var pad = mobile ? 8 : 16;
+    var stemTop = 28;
+    var stemBot = mobile ? h * 0.40 : h * 0.46;
+    function Y(v) { return stemBot - (v / 1.18) * (stemBot - stemTop); }
+
+    hair(ctx, pad, Y(0), w - pad, Y(0), RULE);
+    hair(ctx, pad, Y(1), w - pad, Y(1), RULE);
+    fira(ctx, "0.50", w - pad, Y(0.5), ink(0.4), "right", 11);
+
+    var slot = (w - pad * 2) / quants.length;
     quants.forEach(function (q, i) {
       var x = pad + slot * i + slot * 0.5;
       var y = Y(q[1]);
-      hair(ctx, x, Y(0), x, y, q[2] ? TEAL : RED);
+      hair(ctx, x, Y(0), x, y, q[2] ? ink(0.82) : red(0.88), 1.15);
       ctx.beginPath();
-      ctx.fillStyle = q[2] ? TEAL : RED;
-      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = q[2] ? INK : RED;
+      ctx.arc(x, y, mobile ? 3.1 : 3.6, 0, Math.PI * 2);
       ctx.fill();
-      label(ctx, q[1].toFixed(3), x, y - 11, INK, split ? 8 : 9, "center");
-      if (split) {
-        ctx.save();
-        ctx.translate(x, base + 8);
-        ctx.rotate(-Math.PI / 3);
-        label(ctx, q[0], 0, 0, SLATE, 8, "right");
-        ctx.restore();
-      } else {
-        label(ctx, q[0], x, base + 14, SLATE, 9, "center");
-      }
+      fira(ctx, q[1].toFixed(3), x, y - 12, q[2] ? ink(0.7) : red(0.9), "center", mobile ? 9 : 11);
+      fira(ctx, q[0], x, stemBot + 16, ink(0.55), "center", mobile ? 8 : 11);
     });
-    label(ctx, "matched projection, blk.3.attn_k", pad, 12, SLATE, 10);
+    inter(ctx, mobile ? "matched projection" : "matched projection, blk.3.attn_k", pad, 12, ink(0.55), "left", 12, 200);
 
-    var bx = split ? pad : leftW + 8;
-    var by = split ? h * 0.58 : 36;
-    var bw = split ? w - pad * 2 : w - leftW - 24;
-    label(ctx, "signal vs noise, 95% KLD", bx, by, SLATE, 10);
+    var divY = stemBot + (mobile ? 36 : 40);
+    hair(ctx, pad, divY, w - pad, divY, RULE);
+
+    var by = divY + 28;
+    inter(ctx, "95% KLD, signal against noise", pad, by, ink(0.55), "left", 12, 200);
     var maxK = 0.1719;
-    function bar(y, val, name, color) {
-      var ww = (val / maxK) * (bw - 8);
+    var barW = w - pad * 2;
+    function strip(y, val, name, color) {
+      var ww = (val / maxK) * barW;
+      hair(ctx, pad, y + 10, pad + barW, y + 10, RULE);
       ctx.fillStyle = color;
-      ctx.fillRect(bx, y, ww, 16);
-      label(ctx, name + "  " + val.toFixed(4), bx, y - 10, INK, 10);
+      ctx.fillRect(pad, y + 6, ww, 8);
+      inter(ctx, name, pad, y - 4, ink(0.72), "left", 13, 200);
+      fira(ctx, val.toFixed(4), pad + barW, y - 4, ink(0.55), "right", 11);
     }
-    bar(by + 28, 0.1719, "Q4_K_M noise", SLATE);
-    bar(by + 64, 0.0604, "LoRA vs base Q8_0", TEAL);
-    label(ctx, "noise is 2.8x the LoRA", bx, by + 92, RED, 10);
+    strip(by + 28, 0.1719, "Q4_K_M noise  ·  2.8×", red(0.78));
+    strip(by + 70, 0.0604, "LoRA vs base Q8_0  ·  1×", ink(0.78));
 
-    var lcb = [["Base", 75, SLATE], ["Fixed", 74, TEAL], ["Shipped", 60, RED]];
-    var ly = by + 118;
-    label(ctx, "LiveCodeBench v6, Q8_0", bx, ly, SLATE, 10);
-    lcb.forEach(function (row, i) {
-      var y = ly + 18 + i * 22;
-      var ww = (row[1] / 175) * (bw - 70);
+    var ly = by + 112;
+    inter(ctx, "LiveCodeBench v6, Q8_0", pad, ly, ink(0.55), "left", 12, 200);
+    var trio = [
+      ["Base", 75, ink(0.78)],
+      ["Fixed FP32", 74, ink(0.78)],
+      ["Shipped Unsloth", 60, red(0.82)]
+    ];
+    trio.forEach(function (row, i) {
+      var y = ly + 22 + i * (mobile ? 28 : 26);
+      var ww = (row[1] / 175) * (barW - (mobile ? 78 : 92));
+      hair(ctx, pad, y + 8, pad + barW - (mobile ? 78 : 92), y + 8, RULE);
       ctx.fillStyle = row[2];
-      ctx.fillRect(bx, y, ww, 12);
-      label(ctx, row[0] + "  " + row[1] + "/175", bx + ww + 6, y + 6, INK, 10);
+      ctx.fillRect(pad, y + 4, ww, 8);
+      inter(ctx, row[0], pad, y - 6, ink(0.7), "left", 12, 200);
+      fira(ctx, row[1] + "/175", w - pad, y + 8, ink(0.6), "right", 11);
+    });
+  }
+
+  function setPressed(selector, attr, value) {
+    document.querySelectorAll(selector).forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute(attr) === value ? "true" : "false");
     });
   }
 
   function bind() {
-    var mode = "bf16";
-    var filter = "all";
     var data = null;
+    buildCloud();
+    bindFig1();
+    fig1.shatter = 1;
+    fig1.shatterTo = 1;
+    requestAnimationFrame(tickFig1);
 
-    function redraw() {
+    function redrawStatic() {
       if (!data) return;
-      drawFig1(data);
-      drawFig2(data, mode);
-      drawFig3(data, filter);
+      drawFig2(data);
+      drawFig3(data);
       drawFig4();
     }
 
-    var toggle = $("fig2-toggle");
-    if (toggle) {
-      toggle.addEventListener("click", function () {
-        mode = mode === "bf16" ? "f16" : "bf16";
-        toggle.textContent = mode === "bf16" ? "BF16 · 7-bit mantissa" : "F16 · 10-bit mantissa";
-        toggle.setAttribute("aria-pressed", mode === "f16" ? "true" : "false");
-        if (data) drawFig2(data, mode);
+    document.querySelectorAll("[data-fig2]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var next = btn.getAttribute("data-fig2");
+        fig2.mantTo = next === "f16" ? 10 : 7;
+        setPressed("[data-fig2]", "data-fig2", next);
+        if (data) tickFig2(data);
       });
-    }
+    });
     document.querySelectorAll("[data-fig3]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        filter = btn.getAttribute("data-fig3");
-        document.querySelectorAll("[data-fig3]").forEach(function (b) {
-          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-        });
-        if (data) drawFig3(data, filter);
+        fig3filter = btn.getAttribute("data-fig3");
+        setPressed("[data-fig3]", "data-fig3", fig3filter);
+        if (data) drawFig3(data);
       });
     });
 
-    fetch("/files/fable5_viz_data.json")
-      .then(function (r) { return r.json(); })
-      .then(function (json) {
-        data = json;
-        redraw();
-      })
-      .catch(function () {
-        var note = $("fig-error");
-        if (note) note.hidden = false;
-      });
+    function start() {
+      fetch("/files/fable5_viz_data.json")
+        .then(function (r) { return r.json(); })
+        .then(function (json) {
+          data = json;
+          redrawStatic();
+        })
+        .catch(function () {
+          var note = $("fig-error");
+          if (note) note.hidden = false;
+        });
+    }
+
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(start);
+    else start();
 
     var timer = null;
     window.addEventListener("resize", function () {
       clearTimeout(timer);
-      timer = setTimeout(redraw, 80);
+      timer = setTimeout(function () {
+        drawFig1();
+        redrawStatic();
+      }, 80);
     });
   }
 

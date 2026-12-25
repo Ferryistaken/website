@@ -11,46 +11,112 @@ I spent a few days checking [`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distil
 
 `banyohavlusu23` published both. `adapter_bf16.safetensors` and `merge_fable.py` are why this audit is possible. I am grateful for that. The rest of this post is the check.
 
+<style>
+html, body { overflow-x: hidden; }
+.fig-break{
+  width: min(92vw, 840px);
+  margin: 2.4rem 0 2.6rem;
+  margin-left: 50%;
+  transform: translateX(-50%);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  max-width: 92vw;
+  box-sizing: border-box;
+}
+.fig-break canvas{
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: 0;
+}
+.fig-kicker{
+  font-family: Inter, sans-serif;
+  font-weight: 200;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #202423;
+  margin: 0 0 8px;
+  text-align: center;
+}
+.fig-tabs{
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0 0.45em;
+  margin: 10px 0 0;
+  font-family: Inter, sans-serif;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #202423;
+}
+.fig-tabs button{
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: #202423;
+  cursor: pointer;
+  text-decoration: none;
+}
+.fig-tabs button[aria-pressed="true"]{
+  color: #d01212;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fig-tabs .fig-dot{ color: #202423; opacity: 0.45; }
+.fig-cap{
+  font-family: Inter, sans-serif;
+  font-weight: 200;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #424644;
+  margin: 10px auto 0;
+  text-align: center;
+  max-width: 60ch;
+}
+.fig-cap .fig-num{
+  font-family: "Fira Code", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 400;
+}
+#fig1-cloud{ height: 520px; cursor: grab; }
+#fig1-cloud:active{ cursor: grabbing; }
+#fig2-cloud{ height: 460px; }
+#fig3-cloud{ height: 480px; }
+#fig4-plate{ height: 540px; }
+@media (max-width: 640px){
+  .fig-break{ width: min(92vw, 840px); }
+  .fig-tabs{ font-size: 13px; }
+  #fig1-cloud{ height: 380px; }
+  #fig2-cloud{ height: 340px; }
+  #fig3-cloud{ height: 380px; }
+  #fig4-plate{ height: 620px; }
+}
+</style>
+
+<figure class="fig-break" id="FIG_001">
+  <p class="fig-kicker">35B model vs. 1.4B LoRA vs. what vanished</p>
+  <canvas id="fig1-cloud" role="img" aria-label="Interactive three-dimensional ink cloud of the 35B model. Pale graphite marks are the untouched base. A charcoal core is the 4 percent LoRA. In the default view, 71.5 percent of that core has drifted outward as vermilion dust after the BF16 cast. Drag to rotate."></canvas>
+  <p class="fig-tabs">
+    <button type="button" data-fig1="intact" aria-pressed="false">FP32 LoRA (intact)</button>
+    <span class="fig-dot">·</span>
+    <button type="button" data-fig1="bf16" aria-pressed="true">After .bfloat16() cast (71.5% vanished)</button>
+    <span class="fig-dot">·</span>
+    <button type="button" data-fig1="zoom" aria-pressed="false">Zoom to the 4% LoRA</button>
+  </p>
+  <p class="fig-cap">35,000,000,000 parameters · 1,405,000,000 touched by LoRA · 71.5% snapped back to zero.<br>Drag the cloud to rotate it.</p>
+</figure>
+
 ## What was trained
 
 The base is [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) at revision `c93e56b887`. The adapter is rank 32, alpha 32, scale 1.0. It has 250 LoRA pairs. After the GGUF conversion, 220 tensors carry the update, about 1.405B parameters. Across those matrices, median `|W|` is 0.0136 and median `|ΔW|` is 1.71×10⁻⁵.
 
 That delta is small next to the weight. The interesting part is what happens when you add them and then store the sum in BF16.
-
-<style>
-.fig-plate{margin:1.6rem 0 1.8rem;padding:14px 14px 12px;background:#faf9f6;border:1px solid #e4dfd4;color:#141413;max-width:100%;box-sizing:border-box}
-.fig-plate.obsidian{background:#0e1012;border-color:#2a2e32;color:#f4f1ea}
-.fig-kicker{font-family:"Fira Code",ui-monospace,monospace;font-size:11px;letter-spacing:.08em;color:#6b7280;margin:0 0 4px}
-.fig-plate.obsidian .fig-kicker{color:#9aa3ad}
-.fig-title{font-family:Inter,sans-serif;font-weight:400;font-size:15px;line-height:1.35;margin:0 0 10px}
-.fig-plate canvas{display:block;width:100%;height:auto;max-width:100%}
-.fig-cap{font-family:"Fira Code",ui-monospace,monospace;font-size:11px;line-height:1.45;color:#5c6160;margin:8px 0 0}
-.fig-plate.obsidian .fig-cap{color:#b7c0c8}
-.fig-controls{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.fig-controls button{font-family:"Fira Code",ui-monospace,monospace;font-size:12px;border:1px solid #cfc8ba;background:#fff;color:#141413;padding:6px 10px;cursor:pointer}
-.fig-plate.obsidian .fig-controls button{background:#161a1d;border-color:#3a4148;color:#f4f1ea}
-.fig-controls button[aria-pressed="true"]{border-color:#1a7f5a;color:#1a7f5a}
-.fig-plate.obsidian .fig-controls button[aria-pressed="true"]{border-color:#2dd4bf;color:#2dd4bf}
-#fig1-field{height:220px}
-#fig1-ruler{height:150px;margin-top:8px}
-#fig2-cloud{height:340px}
-#fig3-cloud{height:340px}
-#fig4-plate{height:420px}
-@media (max-width:640px){
-  #fig1-field{height:180px}
-  #fig1-ruler{height:188px}
-  #fig2-cloud,#fig3-cloud{height:280px}
-  #fig4-plate{height:560px}
-}
-</style>
-
-<figure class="fig-plate" id="FIG_001">
-  <p class="fig-kicker">FIG_001</p>
-  <p class="fig-title">Scale anatomy: 35B model vs. 1.405B LoRA vs. what survived</p>
-  <canvas id="fig1-field" role="img" aria-label="Proportional field of the 35B model, with the 4 percent LoRA-touched slice marked, and a strip of 4,000 real k_proj entries colored by BF16 survival."></canvas>
-  <canvas id="fig1-ruler" role="img" aria-label="Log precision ruler comparing median weight, median delta, and BF16 and F16 unit in the last place."></canvas>
-  <p class="fig-cap">Top: 5,000 marks stand for 35B parameters. 200 marks, 4.0%, are the 1.405B LoRA-touched weights. The strip under the field is the 4,000 real layers.3.self_attn.k_proj samples: teal survived BF16, vermilion did not. Bottom: median |W| = 1.36e-2, BF16 ULP about 6.1e-5, half-ULP dead zone about 3.05e-5, median |dW| = 1.71e-5, F16 ULP about 7.6e-6.</p>
-</figure>
 
 ## The BF16 merge
 
@@ -58,27 +124,29 @@ BF16 stores 7 mantissa bits. At `|W| ≈ 0.0136`, half an ULP of the base weight
 
 I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median directional projection `<D, ΔW> / ||ΔW||²` after the BF16 cast is 0.6646. The minimum is 0.5043, on `layers.3.self_attn.k_proj`. On that matrix, 58.5% of the rounded update's squared norm sits outside the rank-32 LoRA input subspace. The merge did not just shrink the adapter. It also rotated what was left.
 
-<figure class="fig-plate obsidian" id="FIG_002">
-  <p class="fig-kicker">FIG_002</p>
-  <p class="fig-title">The BF16 dead zone</p>
-  <div class="fig-controls">
-    <button type="button" id="fig2-toggle" aria-pressed="false">BF16 · 7-bit mantissa</button>
-  </div>
-  <canvas id="fig2-cloud" role="img" aria-label="Four thousand real log-weight and log-delta points from layers.3.self_attn.k_proj, with the half-ULP staircase."></canvas>
+<figure class="fig-break" id="FIG_002">
+  <p class="fig-kicker">The staircase canyon · 4,000 real (W, ΔW) points</p>
+  <canvas id="fig2-cloud" role="img" aria-label="Four thousand real log-weight and log-delta points from layers.3.self_attn.k_proj on white paper. Surviving points are charcoal. Points trapped below the half-ULP staircase are vermilion."></canvas>
+  <p class="fig-tabs">
+    <button type="button" data-fig2="bf16" aria-pressed="true">BF16 (7-bit mantissa · 78.3% zeroed)</button>
+    <span class="fig-dot">·</span>
+    <button type="button" data-fig2="f16" aria-pressed="false">F16 (10-bit mantissa · 24.6% zeroed)</button>
+  </p>
   <p class="fig-cap" id="fig2-readout">Loading the 4,000-point sample.</p>
-  <p class="fig-cap">Each point is a real (log10|W|, log10|dW|) pair from layers.3.self_attn.k_proj. The staircase is half an ULP. Points below it round away. The button switches the same points to the F16 staircase and the F16 survival flags. Full-tensor zeroed fraction on this matrix is 78.47% in BF16. The sample readout is computed from the 4,000 points.</p>
+  <p class="fig-cap">Each mark is a real (log10|W|, log10|ΔW|) pair from layers.3.self_attn.k_proj. The red staircase is half an ULP. Marks below it round away. Full-tensor zeroed fraction on this matrix is 78.47% in BF16.</p>
 </figure>
 
-<figure class="fig-plate" id="FIG_003">
-  <p class="fig-kicker">FIG_003</p>
-  <p class="fig-title">Subspace shattering, 512 output channels</p>
-  <div class="fig-controls">
-    <button type="button" data-fig3="all" aria-pressed="true">All</button>
+<figure class="fig-break" id="FIG_003">
+  <p class="fig-kicker">The subspace halo · 512 real output channels</p>
+  <canvas id="fig3-cloud" role="img" aria-label="All 512 output channels of layers.3.self_attn.k_proj. F16 sits as a charcoal cluster near the ideal rank-32 LoRA. BF16 is a vermilion arc flung away from that plane."></canvas>
+  <p class="fig-tabs">
+    <button type="button" data-fig3="all" aria-pressed="true">Both</button>
+    <span class="fig-dot">·</span>
     <button type="button" data-fig3="bf16" aria-pressed="false">BF16</button>
+    <span class="fig-dot">·</span>
     <button type="button" data-fig3="f16" aria-pressed="false">F16</button>
-  </div>
-  <canvas id="fig3-cloud" role="img" aria-label="All 512 output channels of layers.3.self_attn.k_proj plotted by in-subspace and orthogonal norms."></canvas>
-  <p class="fig-cap">Every point is one real output channel. Coordinates are in-subspace norm and orthogonal-leakage norm, each divided by the true update norm. F16 stays near (1, 0): 5.98% of squared norm leaks outside the rank-32 input subspace. BF16 leaks 58.53% and sits left of the ideal target.</p>
+  </p>
+  <p class="fig-cap">Every mark is one real output channel. Coordinates are in-subspace norm and orthogonal-leakage norm, each divided by the true update norm. F16 stays near (1, 0): 6.0% of squared norm leaks outside the rank-32 input subspace. BF16 leaks 58.5%.</p>
 </figure>
 
 The same FP32 sum stored as F16 keeps a median projection of 0.9969. F16 has more mantissa bits, and max `|W|` on these matrices is 3.44, well below 65,504.
@@ -95,11 +163,10 @@ The December 12–13 files are `Q8_0`, `Q6_K`, `IQ2_XS`, and `IQ2_XXS`. They wer
 
 One timeline note. `merge_fable.py` was committed on December 21, and it uses the same `.bfloat16()` cast. I am not claiming that script produced the December 8 files. I am saying the December 8 tensors match that cast, and the later script repeats it.
 
-<figure class="fig-plate" id="FIG_004">
-  <p class="fig-kicker">FIG_004</p>
-  <p class="fig-title">Matched-quantization survival and the signal-vs-noise budget</p>
-  <canvas id="fig4-plate" role="img" aria-label="Matched projection for seven GGUFs, quantization noise versus LoRA KL, and LiveCodeBench scores."></canvas>
-  <p class="fig-cap">Left: matched projection W_shipped - Q(W) on blk.3.attn_k. December 12-13 F16 files sit near 1.00. December 8 BF16 files sit at 0.484 to 0.527, next to exact BF16 at 0.504. Right: Base Q4_K_M vs Base Q8_0 has 95% KLD 0.1719, 2.8 times the LoRA's 0.0604. LiveCodeBench v6 on Q8_0: Base 75/175, Fixed FP32 74/175, Shipped 60/175.</p>
+<figure class="fig-break" id="FIG_004">
+  <p class="fig-kicker">The two pipelines and the 4-bit noise floor</p>
+  <canvas id="fig4-plate" role="img" aria-label="Seven GGUF matched-projection stems, Q4_K_M noise versus the LoRA, and LiveCodeBench v6 scores for the Q8_0 trio."></canvas>
+  <p class="fig-cap">December 12–13 F16-LoRA files sit near 1.00 in charcoal. December 8 BF16 files drop to about 0.50 in vermilion. Below the rule: Q4_K_M quantization noise is 0.1719, 2.8 times the LoRA’s 0.0604. LiveCodeBench v6 on Q8_0: Base 75/175, Fixed FP32 74/175, Shipped Unsloth 60/175.</p>
 </figure>
 
 <p class="fig-cap" id="fig-error" hidden>The figure data did not load. The numbers in the text still stand.</p>
