@@ -84,7 +84,7 @@ html, body { overflow-x: hidden; }
   font-size: 11px;
   font-weight: 400;
 }
-#fig1-cloud{ height: 520px; cursor: grab; }
+#fig1-cloud{ height: 520px; cursor: grab; touch-action: pan-y; }
 #fig1-cloud:active{ cursor: grabbing; }
 #fig2-cloud{ height: 460px; }
 #fig3-cloud{ height: 480px; }
@@ -101,11 +101,11 @@ html, body { overflow-x: hidden; }
 
 <figure class="fig-break" id="FIG_001">
   <p class="fig-kicker">35B model vs. 1.4B LoRA vs. what vanished</p>
-  <canvas id="fig1-cloud" role="img" aria-label="Interactive three-dimensional ink cloud of the 35B model. Pale graphite marks are the untouched base. A charcoal core is the 4 percent LoRA. In the default view, 71.5 percent of that core has drifted outward as vermilion dust after the BF16 cast. Drag to rotate."></canvas>
+  <canvas id="fig1-cloud" role="img" aria-label="Interactive three-dimensional ink cloud of the 35B model. Pale graphite marks are the untouched base. A charcoal core is the 4 percent LoRA. Scroll shatters 71.5 percent of that core into vermilion dust after the BF16 cast. Drag to rotate."></canvas>
   <p class="fig-tabs">
-    <button type="button" data-fig1="intact" aria-pressed="false">FP32 LoRA (intact)</button>
+    <button type="button" data-fig1="intact" aria-pressed="true">FP32 LoRA (intact)</button>
     <span class="fig-dot">·</span>
-    <button type="button" data-fig1="bf16" aria-pressed="true">After .bfloat16() cast (71.5% vanished)</button>
+    <button type="button" data-fig1="bf16" aria-pressed="false">After .bfloat16() cast (71.5% vanished)</button>
     <span class="fig-dot">·</span>
     <button type="button" data-fig1="zoom" aria-pressed="false">Zoom to the 4% LoRA</button>
   </p>
@@ -128,9 +128,9 @@ I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median d
   <p class="fig-kicker">The staircase canyon · 4,000 real (W, ΔW) points</p>
   <canvas id="fig2-cloud" role="img" aria-label="Four thousand real log-weight and log-delta points from layers.3.self_attn.k_proj on white paper. Surviving points are charcoal. Points trapped below the half-ULP staircase are vermilion."></canvas>
   <p class="fig-tabs">
-    <button type="button" data-fig2="bf16" aria-pressed="true">BF16 (7-bit mantissa · 78.3% zeroed)</button>
+    <button type="button" data-fig2="bf16" aria-pressed="false">BF16 (7-bit mantissa · 78.3% zeroed)</button>
     <span class="fig-dot">·</span>
-    <button type="button" data-fig2="f16" aria-pressed="false">F16 (10-bit mantissa · 24.6% zeroed)</button>
+    <button type="button" data-fig2="f16" aria-pressed="true">F16 (10-bit mantissa · 24.6% zeroed)</button>
   </p>
   <p class="fig-cap" id="fig2-readout">Loading the 4,000-point sample.</p>
   <p class="fig-cap">Each mark is a real (log10|W|, log10|ΔW|) pair from layers.3.self_attn.k_proj. The red staircase is half an ULP. Marks below it round away. Full-tensor zeroed fraction on this matrix is 78.47% in BF16.</p>
@@ -140,11 +140,11 @@ I compared 74 stratified matrices: 11 layers, all 10 LoRA target types. Median d
   <p class="fig-kicker">The subspace halo · 512 real output channels</p>
   <canvas id="fig3-cloud" role="img" aria-label="All 512 output channels of layers.3.self_attn.k_proj. F16 sits as a charcoal cluster near the ideal rank-32 LoRA. BF16 is a vermilion arc flung away from that plane."></canvas>
   <p class="fig-tabs">
-    <button type="button" data-fig3="all" aria-pressed="true">Both</button>
+    <button type="button" data-fig3="all" aria-pressed="false">Both</button>
     <span class="fig-dot">·</span>
     <button type="button" data-fig3="bf16" aria-pressed="false">BF16</button>
     <span class="fig-dot">·</span>
-    <button type="button" data-fig3="f16" aria-pressed="false">F16</button>
+    <button type="button" data-fig3="f16" aria-pressed="true">F16</button>
   </p>
   <p class="fig-cap">Every mark is one real output channel. Coordinates are in-subspace norm and orthogonal-leakage norm, each divided by the true update norm. F16 stays near (1, 0): 6.0% of squared norm leaks outside the rank-32 input subspace. BF16 leaks 58.5%.</p>
 </figure>
